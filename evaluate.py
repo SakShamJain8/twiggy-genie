@@ -11,7 +11,7 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
-load_dotenv()
+load_dotenv(Path(__file__).resolve().with_name(".env"), interpolate=False)
 live = "--gemini" in sys.argv
 if live and not os.getenv("GEMINI_API_KEY"):
     sys.exit("Set GEMINI_API_KEY first")

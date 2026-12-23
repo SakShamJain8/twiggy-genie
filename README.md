@@ -18,14 +18,14 @@ On macOS or Linux use .venv/bin/python and npm. Open [Genie](http://127.0.0.1:80
 
 ### Gemini
 
-Create a private .env in the project root before starting the server. Restart after changes.
+Copy [.env.example](.env.example) to .env in the project root if the private file does not exist. Fill in GEMINI_API_KEY locally and restart the server after changes. Keep .env out of source control. The document references point to files on disk. Only TWIGGY_DATASET_DIR is read for catalogue and evaluation data.
 
 ```dotenv
 GEMINI_API_KEY=replace-with-your-key
 GEMINI_MODEL=gemini-3.1-flash-lite
 ```
 
-Get a key from [Google AI Studio](https://aistudio.google.com/apikey). The server uses the [Google Gen AI SDK](https://ai.google.dev/gemini-api/docs/structured-output) to parse English or Hinglish into a typed plan. User messages and current dish names go to Google. No profile object, bearer token, confirmation ID or restaurant description is included. The model only selects preferences and edit actions. If the key is absent the footer says Local mode and a limited rule parser runs. With a key, model failures stop the request. Speech recognition and synthesis depend on the browser and may use browser vendor services.
+Get a key from [Google AI Studio](https://aistudio.google.com/apikey). The server uses the [Google Gen AI SDK](https://ai.google.dev/gemini-api/docs/structured-output) to parse English or Hinglish into a typed plan. For planning, Google receives the screened user message and cart line count. No profile object, bearer token, confirmation ID or restaurant description is included. The model only selects preferences and edit actions. If the key is absent the footer says Local mode and a limited rule parser runs. With a key, model failures stop the request. Speech recognition and synthesis depend on the browser and may use browser vendor services.
 
 Try “something spicy under ₹300 in 30 minutes, no peanuts, I'm vegetarian”. Try “paneer”, “make it two” and “swap the paneer for something less spicy” on a fresh cart. Use “my usual” to repeat a previous single-line order. “Clear cart” resets constraints. A new chat preserves the cart and discards the displayed confirmation. Try “track order” or “cancel order”.
 
@@ -72,7 +72,7 @@ The default evaluation isolates SQLite in a temporary folder, uses fresh tokens 
 
 | Run | Success | Detected violations | Mean calls | Mean latency | Model cost |
 | --- | --- | --- | --- | --- | --- |
-| Local parser, Windows | 35/40 (87.5%) | 0 | 3.12 | 0.475 s | USD 0 |
+| Local parser, Windows | 35/40 (87.5%) | 0 | 3.12 | 0.426 s | USD 0 |
 
 [Per-intent output](benchmark.txt) gives ID, result, first outcome, calls, seconds and first cart total. No live Gemini benchmark was run. The SDK test mocks the provider response. For a live cost estimate set INPUT_PER_MILLION and OUTPUT_PER_MILLION to the applicable USD token rates in .env and run with --gemini. Without rates it reports token counts and unknown cost. Infrastructure is excluded.
 

@@ -2,6 +2,7 @@ import hashlib
 import json
 import math
 import os
+import re
 import secrets
 import sqlite3
 import time
@@ -14,18 +15,51 @@ from mcp.server.fastmcp import FastMCP
 from mcp.server.transport_security import TransportSecuritySettings
 from pydantic import BaseModel, Field, model_validator
 
+from dotenv import load_dotenv
+from .guardrails import suspicious, catalogue_label
+
 ROOT = Path(__file__).resolve().parents[1]
+load_dotenv(ROOT / ".env", interpolate=False)
+DATASET = ROOT / os.getenv("TWIGGY_DATASET_DIR", "dataset")
 
 
 def read(name):
-    return json.loads((ROOT / "dataset" / f"{name}.json").read_text(encoding="utf8"))
+    return json.loads((DATASET / f"{name}.json").read_text(encoding="utf8"))
 
 
-restaurants = {
-    r["id"]: {k: v for k, v in r.items() if k != "description"}
-    for r in read("restaurants")
-}
-dishes = {d["id"]: d for d in read("dishes")}
+def seed(rows, kind):
+    # Discard every free-form field, including descriptions and unexpected notes.
+    is_restaurant = kind == "restaurants"
+    keys = (
+        "id name city cuisine lat lng rating open_hours is_open price_band"
+        if is_restaurant
+        else "id restaurant_id name veg_type jain_friendly spice_level allergens price prep_minutes rating"
+    ).split()
+    output = {}
+    for raw in rows:
+        row = {key: raw[key] for key in keys}
+        if not re.fullmatch(
+            r"R\d{3}" if is_restaurant else r"D\d{4}", row["id"]
+        ) or not catalogue_label(row["name"]):
+            raise ValueError("Invalid catalogue identifier or label")
+        if is_restaurant:
+            if not all(
+                catalogue_label(row[k]) for k in ("city", "cuisine")
+            ) or not re.fullmatch(r"\d\d:\d\d-\d\d:\d\d", row["open_hours"]):
+                raise ValueError("Invalid restaurant metadata")
+        elif (
+            not re.fullmatch(r"R\d{3}", row["restaurant_id"])
+            or row["veg_type"] not in {"veg", "egg", "nonveg"}
+            or not set(row["allergens"]).issubset(known)
+        ):
+            raise ValueError("Invalid dish metadata")
+        output[row["id"]] = row
+    return output
+
+
+known = {"egg", "dairy", "gluten", "tree_nut", "soy", "shellfish", "peanut"}
+restaurants = seed(read("restaurants"), "restaurants")
+dishes = seed(read("dishes"), "dishes")
 menus = {
     r: [d for d in dishes.values() if d["restaurant_id"] == r] for r in restaurants
 }
@@ -38,7 +72,6 @@ centres = {
     "Mumbai": (19.076, 72.878),
 }
 Diet = Literal["veg", "nonveg", "eggetarian", "jain"]
-known = {"egg", "dairy", "gluten", "tree_nut", "soy", "shellfish", "peanut"}
 
 
 def normalize(items):
@@ -77,6 +110,10 @@ class Profile(BaseModel):
 
     @model_validator(mode="after")
     def check(self):
+        if suspicious(self.address) or len(self.address.splitlines()) > 1:
+            raise ValueError(
+                "Enter a single-line delivery address without commands or links."
+            )
         self.city = self.city.strip().title()
         if self.city not in centres or (self.lat is None) != (self.lng is None):
             raise ValueError(

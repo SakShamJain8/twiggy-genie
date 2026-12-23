@@ -26,3 +26,11 @@ The model cannot invoke checkout. Chat accepts a narrow affirmative only with th
 
 Status is computed from elapsed time on each read. The five stages advance every 15 seconds through PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED. Cancellation is available during the first two stages. This simulator survives restarts without a background queue. The browser subscribes to the latest order and polls the live cart every five seconds while visible.
 
+
+## Prompt injection boundaries
+
+Genie checks normalized text for common instruction overrides, credential requests and invisible control characters before invoking Gemini or any commerce tool. This screening is heuristic. It can miss novel phrasing and reject some legitimate input. It is only one layer, consistent with [OWASP guidance](https://cheatsheetseries.owasp.org/cheatsheets/LLM_Prompt_Injection_Prevention_Cheat_Sheet.html).
+
+The catalogue importer selects known fields, validates labels and drops free-form notes and descriptions. Gemini receives a JSON message and line count without raw catalogue, cart or profile fields. No model tool exists for reading files, environment variables or URLs. Model responses are parsed as strict typed plans. Extra fields are rejected. Cart edits require independent evidence of the action and quantity in the user's message. Unknown or conflicting selections trigger clarification. Tool exceptions are mapped to fixed messages. Payment and consent decisions remain outside Gemini.
+
+The tests cover simulated model misuse, malicious descriptions, direct overrides, credential requests, obfuscation and forged consent. The local parser can still misunderstand a meal request. These tests do not establish immunity to prompt injection or control how an external MCP client interprets its own inputs.

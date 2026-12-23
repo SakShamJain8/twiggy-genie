@@ -9,3 +9,4 @@ node_modules/
 build/
 .frontend-history/
 frontend/desktop.png
+!.env.example
