@@ -1,0 +1,256 @@
+from typing import Literal
+import asyncio
+import hashlib
+import os
+import secrets
+import sqlite3
+import time
+from contextlib import asynccontextmanager
+
+from dotenv import load_dotenv
+
+load_dotenv()
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+from . import commerce as shop
+from .agent import chat
+from .commerce import Profile, account, db, digest, mcp, profile, user
+
+transport = mcp.streamable_http_app()
+
+
+@asynccontextmanager
+async def lifespan(app):
+    shop.init()
+    async with mcp.session_manager.run():
+        yield
+
+
+api = FastAPI(title="Twiggy", lifespan=lifespan)
+
+
+class Gateway:
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await api(scope, receive, send)
+        path = scope["path"]
+        remote = path.rstrip("/") == "/mcp"
+        if not remote and (
+            not path.startswith("/api/")
+            or path in ["/api/signup", "/api/login", "/api/eval/token", "/api/options"]
+        ):
+            return await api(scope, receive, send)
+        req = Request(scope)
+        auth = req.headers.get("authorization", "")
+        with db() as c:
+            row = (
+                c.execute(
+                    "select uid from sessions where hash=? and expires>?",
+                    (digest(auth[7:]), time.time()),
+                ).fetchone()
+                if auth.startswith("Bearer ")
+                else None
+            )
+        if not row:
+            return await JSONResponse(
+                {"detail": "Sign in again"}, 401, headers={"WWW-Authenticate": "Bearer"}
+            )(scope, receive, send)
+        ctx = user.set(row[0])
+        try:
+            if remote:
+                scope["path"] = "/mcp"
+                return await transport(scope, receive, send)
+            await api(scope, receive, send)
+        finally:
+            user.reset(ctx)
+
+
+app = Gateway()
+
+
+@api.exception_handler(ValueError)
+async def invalid(req, exc):
+    return JSONResponse({"detail": str(exc)}, 400)
+
+
+class Login(BaseModel):
+    email: str = Field(pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$", max_length=254)
+    password: str = Field(min_length=8, max_length=128)
+
+
+class Signup(Login):
+    profile: Profile
+
+
+def password(text, salt):
+    return hashlib.scrypt(text.encode(), salt=salt.encode(), n=2**14, r=8, p=1).hex()
+
+
+def session(c, uid):
+    token = secrets.token_urlsafe(32)
+    c.execute(
+        "insert into sessions values(?,?,?)", (digest(token), uid, time.time() + 86400)
+    )
+    return {"token": token}
+
+
+@api.post("/api/eval/token")
+def fresh(p: Profile):
+    with db() as c:
+        return session(
+            c,
+            c.execute(
+                "insert into users(profile) values(?)", (p.model_dump_json(),)
+            ).lastrowid,
+        )
+
+
+@api.post("/api/signup")
+def signup(data: Signup):
+    salt = secrets.token_hex(16)
+    pw = salt + ":" + password(data.password, salt)
+    try:
+        with db() as c:
+            return session(
+                c,
+                c.execute(
+                    "insert into users(email,password,profile) values(?,?,?)",
+                    (data.email.lower(), pw, data.profile.model_dump_json()),
+                ).lastrowid,
+            )
+    except sqlite3.IntegrityError:
+        raise HTTPException(409, "Email already registered")
+
+
+@api.post("/api/login")
+def login(data: Login):
+    with db() as c:
+        r = c.execute(
+            "select * from users where email=?", (data.email.lower(),)
+        ).fetchone()
+    salt, pw = r["password"].split(":") if r else ("dummy", "")
+    if not secrets.compare_digest(password(data.password, salt), pw):
+        raise HTTPException(401, "Invalid email or password")
+    with db() as c:
+        return session(c, r["id"])
+
+
+@api.post("/api/logout")
+def logout(req: Request):
+    with db() as c:
+        c.execute(
+            "delete from sessions where hash=?",
+            (digest(req.headers["authorization"][7:]),),
+        )
+    return {"ok": True}
+
+
+@api.get("/api/options")
+def options():
+    return dict(
+        cities=list(shop.centres),
+        allergens=sorted(shop.known),
+        gemini=bool(os.getenv("GEMINI_API_KEY")),
+    )
+
+
+@api.get("/api/profile")
+def me():
+    with db() as c:
+        return {**profile(c).model_dump(), "email": account(c)["email"]}
+
+
+@api.put("/api/profile")
+def change(p: Profile):
+    with db() as c:
+        c.execute(
+            "update users set profile=?,cart='{}',state='{}' where id=?",
+            (p.model_dump_json(), user.get()),
+        )
+        c.execute("delete from previews where uid=?", (user.get(),))
+    return me()
+
+
+@api.get("/api/orders")
+def history():
+    with db() as c:
+        return [
+            shop.order(row)
+            for row in c.execute(
+                "select * from orders where uid=? order by created desc limit 25",
+                (user.get(),),
+            )
+        ]
+
+
+@api.get("/api/events/{order_id}")
+async def events(order_id: str):
+    shop.track_order(order_id)
+
+    async def stream():
+        last = None
+        while True:
+            status = shop.track_order(order_id).status
+            if status != last:
+                yield f"data: {status}\n\n"
+            if status in ("DELIVERED", "CANCELLED"):
+                break
+            last = status
+            await asyncio.sleep(1)
+
+    return StreamingResponse(stream(), media_type="text/event-stream")
+
+
+api.get("/api/restaurants")(shop.search_restaurants)
+api.get("/api/menu/{restaurant_id}")(shop.get_menu)
+api.get("/api/cart")(shop.view_cart)
+
+
+class Edit(BaseModel):
+    dish_id: str
+    quantity: int = 1
+    mode: Literal["add", "set", "replace", "clear"] = "add"
+    replace_id: str | None = None
+
+
+@api.post("/api/cart")
+def edit(data: Edit):
+    return shop.add_to_cart(**data.model_dump())
+
+
+api.post("/api/preview")(shop.preview_order)
+
+
+class Consent(BaseModel):
+    confirmation_id: str
+
+
+@api.post("/api/orders")
+def place(data: Consent):
+    return shop.place_order(data.confirmation_id)
+
+
+api.get("/api/orders/{order_id}")(shop.track_order)
+api.post("/api/orders/{order_id}/cancel")(shop.cancel_order)
+
+
+class Message(BaseModel):
+    receipt: str | None = None
+    text: str = Field(min_length=1, max_length=1000)
+
+
+@api.post("/api/chat")
+async def message(data: Message, req: Request):
+    return StreamingResponse(
+        chat(data.text, req.headers["authorization"], app, data.receipt),
+        media_type="application/x-ndjson",
+        headers={"X-Accel-Buffering": "no", "Cache-Control": "no-store"},
+    )
+
+
+build = shop.ROOT / "frontend/build"
+if build.exists():
+    api.mount("/", StaticFiles(directory=build, html=True))

@@ -1,0 +1,11 @@
+.venv/
+__pycache__/
+*.db*
+*.log
+.env*
+.pytest_cache/
+.ruff_cache/
+node_modules/
+build/
+.frontend-history/
+frontend/desktop.png

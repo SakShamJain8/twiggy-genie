@@ -1,0 +1,28 @@
+# Architecture
+
+## Request path
+
+React → FastAPI /api/chat → Gemini structured plan or local parser → MCP ClientSession → /mcp → commerce functions → SQLite and JSON catalogue.
+
+External MCP clients use the same Streamable HTTP endpoint. Genie uses HTTPX's in-process ASGI transport to avoid a loopback socket. Both paths run protocol initialization, bearer authentication, typed tool validation and structured results. The REST routes call the same commerce functions. NDJSON events carry tool names and arguments, word-sized response chunks, order snapshots and a final outcome. SSE pushes status changes. Chat prose is rendered from tool results. Gemini does not generate the final stream.
+
+## Identity and state
+
+The gateway hashes each bearer token and resolves a 24-hour session. A context variable scopes all tools to that user. Signup stores salted scrypt hashes. SQLite contains users with profile, cart quantities and chat state, sessions, one active preview per user and immutable order snapshots with a cancellation flag. Each write takes a transaction before reading mutable state. Chat turns use an additional per-user async lock. Run one worker with persistent storage. The browser keeps the bearer in session storage. Use TLS and protect the database, which contains delivery details and pending chat IDs.
+
+## Matching
+
+The loader retains dataset IDs and discards descriptions before constructing any tool data. Search intersects profile safety, city, open flag, restaurant rating, cuisine, requested diet, excluded allergens, spice, price and ETA. Matching dishes are ranked by budget fit and rating, breaking ties by ETA and price. Travel is the ceiling of great-circle kilometres times 2.5 minutes. The cart ETA is the maximum of its individual prep-plus-travel times. This assumes parallel preparation and delivery. Prices are rupees with no fees. The supplied is_open flag is authoritative.
+
+Veg excludes egg and meat. Jain additionally requires the Jain flag. Eggetarian allows egg and veg. Nonveg allows all three. Unknown profile allergens are rejected. Every mutation, preview and placement rechecks catalogue values. Profile changes clear the cart. The requested total is a hard limit for Genie additions. A profile default is a threshold for extra consent.
+
+## Ask versus act
+
+The planner can find, change quantity, swap, repeat or clarify. A vague request or an edit with no unique target produces one question. A request without a match leaves the cart unchanged. A successful change is followed by a full preview. The rule fallback recognizes common dataset phrases and a small Hinglish vocabulary. It cannot reliably interpret arbitrary requests, unsupported allergies or complex combinations. The model also can misunderstand free text. Set dietary restrictions on the profile for enforcement across clients.
+
+## Consent and lifecycle
+
+The model cannot invoke checkout. Chat accepts a narrow affirmative only with the receipt emitted at the end of the displayed preview. The receipt is a digest of that specific ID. A fresh chat cannot confirm a hidden preview. MCP accepts a random ID bound to a user, snapshot, expiry and consent stage. An atomic transaction validates it, rotates it for high totals or consumes it while creating the order and clearing the cart. This protects against stale edits, replay and concurrent submissions even if a model ignores instructions.
+
+Status is computed from elapsed time on each read. The five stages advance every 15 seconds through PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED. Cancellation is available during the first two stages. This simulator survives restarts without a background queue. The browser subscribes to the latest order and polls the live cart every five seconds while visible.
+

@@ -1,0 +1,11 @@
+**
+!requirements.txt
+!frontend/
+!frontend/package*.json
+!frontend/src/**
+!frontend/public/**
+!backend/
+!backend/*.py
+!dataset/
+!dataset/*.json
+

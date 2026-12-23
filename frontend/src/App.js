@@ -1,0 +1,708 @@
+import React, { useEffect, useRef, useCallback, useState } from "react";
+import {
+  MapPin,
+  ChevronDown,
+  UserRound,
+  ShoppingBag,
+  Sparkles,
+  ArrowUp,
+  Mic,
+  Volume2,
+  VolumeX,
+  Plus,
+  Minus,
+  Leaf,
+  Clock3,
+  ShieldCheck,
+  ArrowUpRight,
+  SlidersHorizontal,
+  X,
+  History,
+  MessageCirclePlus,
+  Flame,
+  IceCreamBowl,
+  Soup,
+  Check,
+  Terminal,
+} from "lucide-react";
+import "./App.css";
+const diets = {
+  veg: "Vegetarian",
+  nonveg: "Non-veg",
+  jain: "Jain",
+  eggetarian: "Eggetarian",
+};
+const initial = {
+  diet: "veg",
+  city: "Bengaluru",
+  budget: 500,
+  address: "City centre",
+  allergens: [],
+};
+const prompts = [
+  [
+    Flame,
+    "Something spicy",
+    "Under ₹300, within 30 min",
+    "Something spicy under ₹300 in 30 minutes",
+  ],
+  [Soup, "South Indian", "Find me a crispy dosa", "Find me a dosa"],
+  [Leaf, "Light & fresh", "A salad for lunch", "A salad for lunch"],
+  [IceCreamBowl, "Sweet tooth", "Dessert under ₹250", "A dessert under ₹250"],
+];
+const headers = () => ({
+  "Content-Type": "application/json",
+  Authorization: "Bearer " + sessionStorage.twiggy,
+});
+async function api(path, body, method = body ? "POST" : "GET") {
+  const r = await fetch("/api/" + path, {
+    method,
+    headers: headers(),
+    body: JSON.stringify(body),
+  });
+  const data = await r.json();
+  if (!r.ok)
+    throw Error(
+      typeof data.detail === "string"
+        ? data.detail
+        : data.detail?.[0]?.msg || "Check your details",
+    );
+  return data;
+}
+async function lines(path, body, cb, signal) {
+  const r = await fetch("/api/" + path, {
+    method: body ? "POST" : "GET",
+    headers: headers(),
+    body: JSON.stringify(body),
+    signal,
+  });
+  if (!r.ok) throw Error("Please sign in again.");
+  const reader = r.body.pipeThrough(new TextDecoderStream()).getReader();
+  let pending = "";
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    const chunks = (pending + value).split("\n");
+    pending = chunks.pop();
+    chunks.filter(Boolean).forEach(cb);
+  }
+}
+function Genie() {
+  return (
+    <svg className="genie" viewBox="0 0 174 118" aria-hidden="true">
+      <ellipse cx="86" cy="108" rx="37" ry="5" fill="#ffdfcd" />
+      <g
+        stroke="#462517"
+        strokeWidth="3"
+        strokeLinejoin="round"
+        strokeLinecap="round"
+      >
+        <path
+          d="M50 56C33 44 49 25 64 32Q77 5 99 28C122 18 136 41 121 56"
+          fill="#fff7df"
+        />
+        <path d="M110 59L135 12M118 62L153 22" strokeWidth="5" />
+        <path d="M46 55Q74 29 109 45L124 59" fill="#ffbc49" />
+        <path
+          d="M33 54H139Q136 84 107 93L104 99H69L65 93Q38 85 33 54Z"
+          fill="#ff6634"
+        />
+        <rect x="29" y="49" width="114" height="10" rx="5" fill="#ff8755" />
+        <path d="M69 70v4m33-4v4m-22 2q6 9 13 0" fill="none" strokeWidth="4" />
+        <path d="M58 77h5m46 0h5" stroke="#ffb598" strokeWidth="5" />
+        <path
+          d="M24 18Q25 29 35 30Q25 31 24 42Q23 31 13 30Q23 29 24 18ZM150 68Q151 79 161 80Q151 81 150 92Q149 81 139 80Q149 79 150 68Z"
+          fill="#ffd65d"
+          strokeWidth="2"
+        />
+      </g>
+    </svg>
+  );
+}
+function Bag() {
+  return (
+    <svg width="112" viewBox="0 0 128 120">
+      <ellipse cx="64" cy="107" rx="43" ry="5" fill="#f3e9e0" />
+      <g
+        stroke="#c58257"
+        strokeWidth="2.4"
+        fill="none"
+        strokeLinejoin="round"
+        strokeLinecap="round"
+      >
+        <path d="M50 45V31a15 15 0 0 1 30 0v14" />
+        <path fill="#ffecdb" d="M33 37H94L101 100H26Z" />
+        <path fill="#ffd1ae" d="M82 37L90 92L101 100L94 37Z" />
+        <path d="M45 49q5 34 28 0M47 78v2m20-2v2m-14 3q4 5 8 0M13 48l7 5m87-22 6-8m-3 21 9-3" />
+      </g>
+    </svg>
+  );
+}
+export default function App() {
+  const [p, P] = useState(initial),
+    [opts, O] = useState({ cities: [], allergens: [] }),
+    [cart, C] = useState({ items: [], total: 0 }),
+    [msgs, M] = useState([]),
+    [input, I] = useState(""),
+    [busy, B] = useState(false),
+    [modal, D] = useState(""),
+    [err, E] = useState(""),
+    [voice, V] = useState(false),
+    [orders, H] = useState([]),
+    [order, A] = useState(null),
+    [ready, R] = useState(false);
+  const end = useRef(),
+    field = useRef();
+  const load = useCallback(async () => {
+    const profile = await api("profile");
+    P(profile);
+    C(await api("cart"));
+    const history = await api("orders");
+    H(history);
+    A(history[0] || null);
+    R(true);
+  }, []);
+  const guest = useCallback(async () => {
+    sessionStorage.twiggy = (await api("eval/token", initial)).token;
+    await load();
+  }, [load]);
+  useEffect(() => {
+    api("options")
+      .then(O)
+      .catch((e) => E(e.message));
+    (sessionStorage.twiggy ? load().catch(guest) : guest()).catch((e) =>
+      E(e.message),
+    );
+  }, [guest, load]);
+  useEffect(() => {
+    end.current?.scrollIntoView({ block: "end" });
+  }, [msgs, order]);
+  useEffect(() => {
+    if (!ready || busy) return;
+    const id = setInterval(() => {
+      if (!document.hidden)
+        api("cart")
+          .then(C)
+          .catch(() => {});
+    }, 5000);
+    return () => clearInterval(id);
+  }, [ready, busy]);
+  const oid = order?.order_id;
+  useEffect(() => {
+    if (!oid) return;
+    const ctrl = new AbortController();
+    lines(
+      "events/" + oid,
+      null,
+      (l) => {
+        const status = l.slice(6);
+        A((o) => ({ ...o, status }));
+        H((h) => h.map((o) => (o.order_id === oid ? { ...o, status } : o)));
+      },
+      ctrl.signal,
+    ).catch((e) => {
+      if (!ctrl.signal.aborted) E(e.message);
+    });
+    return () => ctrl.abort();
+  }, [oid]);
+  async function send(text) {
+    if (busy || !ready || !text.trim()) return;
+    I("");
+    B(true);
+    E("");
+    D("");
+    let m = { text, reply: "", tools: [] };
+    M((a) => [...a, m]);
+    try {
+      await lines("chat", { text, receipt: msgs.at(-1)?.receipt }, (line) => {
+        const v = JSON.parse(line);
+        if (v.tool) m.tools = [...m.tools, v];
+        if (v.delta) m.reply += v.delta;
+        if (v.kind) {
+          m.kind = v.kind;
+          m.receipt = v.receipt;
+        }
+        if (v.order) {
+          A(v.order);
+          H((a) => [
+            v.order,
+            ...a.filter((o) => o.order_id !== v.order.order_id),
+          ]);
+        }
+        M((a) => [...a.slice(0, -1), { ...m }]);
+      });
+      if (voice && window.speechSynthesis)
+        window.speechSynthesis.speak(new SpeechSynthesisUtterance(m.reply));
+    } catch (e) {
+      E(e.message);
+    } finally {
+      try {
+        C(await api("cart"));
+      } catch (e) {
+        E(e.message);
+      }
+      B(false);
+      field.current?.focus();
+    }
+  }
+  function listen() {
+    const Speech = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!Speech)
+      return E("Voice input needs a browser with speech recognition.");
+    const r = new Speech();
+    r.lang = "en-IN";
+    r.onresult = (e) => I(e.results[0][0].transcript);
+    r.onerror = () => E("Could not hear you. Check microphone access.");
+    r.start();
+  }
+  async function edit(i, n) {
+    try {
+      C(await api("cart", { dish_id: i.id, quantity: n, mode: "set" }));
+      M((a) => a.map((m) => ({ ...m, kind: "" })));
+    } catch (e) {
+      E(e.message);
+    }
+  }
+  async function save(e) {
+    e.preventDefault();
+    const f = new FormData(e.target),
+      data = Object.fromEntries(f);
+    try {
+      if (modal === "profile") {
+        await api(
+          "profile",
+          {
+            ...data,
+            allergens: f.getAll("allergens"),
+            lat: data.lat || null,
+            lng: data.lng || null,
+          },
+          "PUT",
+        );
+      } else {
+        sessionStorage.twiggy = (
+          await api(modal, { ...data, profile: p })
+        ).token;
+      }
+      await load();
+      M([]);
+      D("");
+      E("");
+    } catch (e) {
+      E(e.message);
+    }
+  }
+  const count = cart.items.reduce((a, i) => a + i.quantity, 0);
+  const settings = (
+    <button className="pref" onClick={() => D("profile")}>
+      <SlidersHorizontal size={15} />
+      {diets[p.diet]} · ₹{p.budget}
+      {p.allergens.length ? " · " + p.allergens.length + " exclusions" : ""}
+    </button>
+  );
+  return (
+    <>
+      <header>
+        <strong>
+          <Sparkles fill="currentColor" />
+          twiggy
+        </strong>
+        <button className="city" onClick={() => D("profile")}>
+          <MapPin size={18} />
+          {p.city}
+          <ChevronDown size={15} />
+        </button>
+        <span className="grow" />
+        <button
+          title="New chat"
+          onClick={() => {
+            if (!busy) M([]);
+          }}
+        >
+          <MessageCirclePlus /> <span>New chat</span>
+        </button>
+        <button
+          title="Orders"
+          onClick={async () => {
+            H(await api("orders"));
+            D("orders");
+          }}
+        >
+          <History />
+          <span>Orders</span>
+        </button>
+        <button
+          className="account"
+          onClick={() => D(p.email ? "profile" : "login")}
+        >
+          <UserRound size={18} />
+          {p.email ? p.email.split("@")[0] : "Log in"}
+        </button>
+        <button className="mobile" onClick={() => D("cart")}>
+          <ShoppingBag />
+          {count}
+        </button>
+      </header>
+      <main>
+        <section>
+          <div className="scroll">
+            {!msgs.length ? (
+              <div className="welcome">
+                <Genie />
+                <h1>
+                  Hey, I’m <em>Genie!</em>
+                </h1>
+                <p>What are you craving today?</p>
+                <div className="ideas">
+                  {prompts.map(([Icon, title, subtitle, text], n) => (
+                    <button
+                      disabled={busy || !ready}
+                      key={title}
+                      onClick={() => send(text)}
+                    >
+                      <i className={"tone" + n}>
+                        <Icon size={21} />
+                      </i>
+                      <div>
+                        {title}
+                        <small>{subtitle}</small>
+                      </div>
+                      <ArrowUpRight size={16} />
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ) : (
+              msgs.map((m, n) => (
+                <article key={n}>
+                  <div className="bubble">{m.text}</div>
+                  <b>
+                    <Sparkles size={17} /> Genie
+                  </b>
+                  {!!m.tools.length && (
+                    <details>
+                      <summary>
+                        <Terminal size={14} /> {m.tools.length} tool calls
+                      </summary>
+                      {m.tools.map((v, k) => (
+                        <div key={k}>
+                          <b>{v.tool}</b>{" "}
+                          {Object.entries(v.args)
+                            .filter(([, x]) => x != null && String(x))
+                            .map(([a, x]) => a + " = " + x)
+                            .join(" · ")}
+                        </div>
+                      ))}
+                    </details>
+                  )}
+                  <div className="reply">{m.reply || "Checking…"}</div>
+                  {n === msgs.length - 1 &&
+                    ["preview", "second"].includes(m.kind) && (
+                      <div className="row">
+                        <button
+                          className="primary"
+                          disabled={busy}
+                          onClick={() => send("yes")}
+                        >
+                          <Check /> Yes, confirm
+                        </button>
+                        <button onClick={() => send("no")}>No thanks</button>
+                      </div>
+                    )}
+                </article>
+              ))
+            )}
+            {order && (
+              <div className="status">
+                <Clock3 size={16} /> Latest order · ₹{order.total} ·{" "}
+                {order.status.replaceAll("_", " ")}
+              </div>
+            )}
+            <div ref={end} />
+          </div>
+          <footer>
+            {!modal && err && <p role="alert">{err}</p>}
+            <div className="row">
+              {settings}
+              <span className="grow" />
+              <button title="Read replies aloud" onClick={() => V(!voice)}>
+                {voice ? <Volume2 /> : <VolumeX />}
+              </button>
+            </div>
+            <form
+              className="composer"
+              onSubmit={(e) => {
+                e.preventDefault();
+                send(input);
+              }}
+            >
+              <input
+                ref={field}
+                value={input}
+                onChange={(e) => I(e.target.value)}
+                placeholder="Ask Genie for a dish, cuisine or budget…"
+                aria-label="Message Genie"
+              />
+              <button type="button" title="Voice input" onClick={listen}>
+                <Mic />
+              </button>
+              <button
+                className="primary"
+                disabled={busy || !ready}
+                title="Send"
+              >
+                <ArrowUp size={23} />
+              </button>
+            </form>
+            <small>
+              <ShieldCheck size={14} /> You confirm before every order ·{" "}
+              {opts.gemini ? "Gemini" : "Local mode"}
+            </small>
+          </footer>
+        </section>
+        <aside className={modal === "cart" ? "shown" : ""}>
+          <div className="row">
+            <ShoppingBag size={22} />
+            <h2>Your cart</h2>
+            <label>{count}</label>
+            <span className="grow" />
+            <button className="mobile" onClick={() => D("")}>
+              <X />
+            </button>
+          </div>
+          {!count ? (
+            <div className="empty">
+              <Bag />
+              <h3>Your cart is empty</h3>
+              <p>
+                Ask Genie to find a meal and
+                <br /> your picks will appear here.
+              </p>
+            </div>
+          ) : (
+            <div className="items">
+              {cart.items.map((i) => (
+                <div className="item" key={i.id}>
+                  <b>{i.name}</b>
+                  <small>
+                    {i.restaurant} · Spice {i.spice_level}/5
+                  </small>
+                  <small>
+                    Allergens · {i.allergens.join(", ") || "None listed"}
+                  </small>
+                  <div className="row">
+                    <button
+                      disabled={busy}
+                      onClick={() => edit(i, i.quantity - 1)}
+                    >
+                      <Minus />
+                    </button>
+                    {i.quantity}
+                    <button
+                      disabled={busy}
+                      onClick={() => edit(i, i.quantity + 1)}
+                    >
+                      <Plus />
+                    </button>
+                    <span className="grow" />₹{i.price * i.quantity}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+          <div className="total">
+            <div className="row">
+              Subtotal
+              <span className="grow" />₹{cart.total}
+            </div>
+            <small>
+              {count ? cart.eta_minutes + " min · " : ""}Budget ₹{p.budget}
+            </small>
+            <button
+              className="primary"
+              disabled={!count || busy}
+              onClick={() => send("preview")}
+            >
+              Review order <ArrowUpRight />
+            </button>
+          </div>
+        </aside>
+      </main>
+      {modal && modal !== "cart" && (
+        <div className="shade">
+          <div className="dialog">
+            <div className="row">
+              <h2>
+                {
+                  {
+                    login: "Log in",
+                    signup: "Create account",
+                    profile: "Delivery & preferences",
+                    orders: "Your orders",
+                  }[modal]
+                }
+              </h2>
+              <span className="grow" />
+              <button
+                onClick={() => {
+                  E("");
+                  D("");
+                }}
+              >
+                <X />
+              </button>
+            </div>
+            {modal === "orders" ? (
+              orders.length ? (
+                orders.map((o) => (
+                  <div className="item" key={o.order_id}>
+                    {o.items.map((i) => i.quantity + " × " + i.name).join(", ")}
+                    <small>
+                      ₹{o.total} · {o.status}
+                    </small>
+                    {["PLACED", "ACCEPTED"].includes(o.status) && (
+                      <button
+                        onClick={async () => {
+                          try {
+                            A(
+                              await api("orders/" + o.order_id + "/cancel", {}),
+                            );
+                            H(await api("orders"));
+                          } catch (e) {
+                            E(e.message);
+                          }
+                        }}
+                      >
+                        Cancel order
+                      </button>
+                    )}
+                  </div>
+                ))
+              ) : (
+                <p>No orders yet.</p>
+              )
+            ) : (
+              <form key={modal} onSubmit={save}>
+                {modal === "profile" ? (
+                  <>
+                    <label>
+                      City
+                      <select name="city" defaultValue={p.city}>
+                        {opts.cities.map((c) => (
+                          <option key={c}>{c}</option>
+                        ))}
+                      </select>
+                    </label>
+                    <label>
+                      Address
+                      <input required name="address" defaultValue={p.address} />
+                    </label>
+                    <div className="row">
+                      {["lat", "lng"].map((k) => (
+                        <input
+                          key={k}
+                          type="number"
+                          step="any"
+                          placeholder={k === "lat" ? "Latitude" : "Longitude"}
+                          name={k}
+                          defaultValue={p[k]}
+                        />
+                      ))}
+                    </div>
+                    <small>
+                      ETA uses the city centre unless both coordinates are set.
+                    </small>
+                    <label>
+                      Diet
+                      <select name="diet" defaultValue={p.diet}>
+                        {Object.entries(diets).map(([k, v]) => (
+                          <option key={k} value={k}>
+                            {v}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label>
+                      Budget (₹)
+                      <input
+                        type="number"
+                        min="1"
+                        required
+                        name="budget"
+                        defaultValue={p.budget}
+                      />
+                    </label>
+                    Allergens
+                    <div className="checks">
+                      {opts.allergens.map((a) => (
+                        <label key={a}>
+                          <input
+                            type="checkbox"
+                            name="allergens"
+                            value={a}
+                            defaultChecked={p.allergens.includes(a)}
+                          />
+                          {a.replace("_", " ")}
+                        </label>
+                      ))}
+                    </div>
+                    <small>Saving preferences clears your cart.</small>
+                  </>
+                ) : (
+                  <>
+                    <input
+                      required
+                      name="email"
+                      type="email"
+                      placeholder="Email"
+                    />
+                    <input
+                      required
+                      type="password"
+                      name="password"
+                      minLength="8"
+                      placeholder="Password · 8+ characters"
+                    />
+                    {modal === "signup" && (
+                      <small>
+                        Uses your current preferences. Guest orders and cart
+                        stay separate.
+                      </small>
+                    )}
+                  </>
+                )}
+                <button className="primary">
+                  {
+                    {
+                      login: "Log in",
+                      profile: "Save preferences",
+                      signup: "Sign up",
+                    }[modal]
+                  }
+                </button>
+              </form>
+            )}
+            {err && <p role="alert">{err}</p>}
+            {["signup", "login"].includes(modal) && (
+              <button onClick={() => D(modal === "login" ? "signup" : "login")}>
+                {modal === "login" ? "Create an account" : "Back to login"}
+              </button>
+            )}
+            {modal === "profile" && p.email && (
+              <button
+                onClick={async () => {
+                  await api("logout", {});
+                  await guest();
+                  M([]);
+                  D("");
+                }}
+              >
+                Log out
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+    </>
+  );
+}
