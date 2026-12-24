@@ -50,16 +50,21 @@ const prompts = [
   [Leaf, "Light & fresh", "A salad for lunch", "A salad for lunch"],
   [IceCreamBowl, "Sweet tooth", "Dessert under ₹250", "A dessert under ₹250"],
 ];
-const headers = () => ({
-  "Content-Type": "application/json",
-  Authorization: "Bearer " + sessionStorage.twiggy,
-});
-async function api(path, body, method = body ? "POST" : "GET") {
-  const r = await fetch("/api/" + path, {
-    method,
-    headers: headers(),
-    body: JSON.stringify(body),
-  });
+function request(path, body, method, signal) {
+  const verb = (method ?? (body == null ? "GET" : "POST")).toUpperCase();
+  const options = {
+    method: verb,
+    headers: { Authorization: "Bearer " + sessionStorage.twiggy },
+    signal,
+  };
+  if (verb !== "GET" && verb !== "HEAD" && body != null) {
+    options.headers["Content-Type"] = "application/json";
+    options.body = JSON.stringify(body);
+  }
+  return fetch("/api/" + path, options);
+}
+async function api(path, body, method) {
+  const r = await request(path, body, method);
   const data = await r.json();
   if (!r.ok)
     throw Error(
@@ -70,12 +75,7 @@ async function api(path, body, method = body ? "POST" : "GET") {
   return data;
 }
 async function lines(path, body, cb, signal) {
-  const r = await fetch("/api/" + path, {
-    method: body ? "POST" : "GET",
-    headers: headers(),
-    body: JSON.stringify(body),
-    signal,
-  });
+  const r = await request(path, body, undefined, signal);
   if (!r.ok) throw Error("Please sign in again.");
   const reader = r.body.pipeThrough(new TextDecoderStream()).getReader();
   let pending = "";
@@ -219,8 +219,9 @@ export default function App() {
         H((h) => h.map((o) => (o.order_id === oid ? { ...o, status } : o)));
       },
       ctrl.signal,
-    ).catch((e) => {
-      if (!ctrl.signal.aborted) E(e.message);
+    ).catch(() => {
+      if (!ctrl.signal.aborted)
+        E("Live updates paused. Open Orders to check the latest status.");
     });
     return () => ctrl.abort();
   }, [oid]);

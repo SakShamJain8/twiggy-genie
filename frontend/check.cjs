@@ -50,8 +50,16 @@ const assert = require("node:assert/strict");
     await page.getByTitle("New chat").click();
     await page.getByText("Something spicy").click();
     await page.getByText("Yes, confirm").waitFor();
+    const tracking = page.waitForRequest((r) =>
+      new URL(r.url()).pathname.startsWith("/api/events/"),
+    );
     await page.getByText("Yes, confirm").click();
-    await page.locator(".status").waitFor();
+    const stream = await tracking;
+    assert.equal(stream.method(), "GET");
+    assert.equal(stream.postData(), null);
+    await page.locator(".status").filter({ hasText: "ACCEPTED" }).waitFor();
+    assert.equal(await page.locator('[role="alert"]').count(), 0);
+    console.log("Bodyless tracking GET and live ACCEPTED status passed");
     await page.setViewportSize({ width: 390, height: 844 });
     console.log(
       await page.evaluate(() => [
