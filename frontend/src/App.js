@@ -138,6 +138,59 @@ function Bag() {
     </svg>
   );
 }
+function AllergenPicker({ options, initialValues }) {
+  const [selected, setSelected] = useState(initialValues);
+  const remaining = options.filter((value) => !selected.includes(value));
+  const label = (value) =>
+    value === "tree_nut"
+      ? "Tree nuts"
+      : value[0].toUpperCase() + value.slice(1);
+  return (
+    <div className="allergen-picker">
+      <label htmlFor="allergen-picker">Allergens</label>
+      <select
+        id="allergen-picker"
+        value=""
+        disabled={!remaining.length}
+        onChange={(event) => {
+          const value = event.target.value;
+          if (remaining.includes(value)) setSelected([...selected, value]);
+        }}
+      >
+        <option disabled value="">
+          {!remaining.length
+            ? "All allergens selected"
+            : selected.length
+              ? "Add another allergen"
+              : "Select an allergen"}
+        </option>
+        {remaining.map((value) => (
+          <option key={value} value={value}>
+            {label(value)}
+          </option>
+        ))}
+      </select>
+      <div className="allergen-tags" aria-live="polite">
+        {selected.map((value) => (
+          <React.Fragment key={value}>
+            <input type="hidden" name="allergens" value={value} />
+            <button
+              type="button"
+              aria-label={"Remove " + label(value)}
+              onClick={() =>
+                setSelected(selected.filter((item) => item !== value))
+              }
+            >
+              {label(value)}
+              <X size={15} aria-hidden="true" />
+            </button>
+          </React.Fragment>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 export default function App() {
   const [p, P] = useState(initial),
     [opts, O] = useState({ cities: [], allergens: [] }),
@@ -688,20 +741,10 @@ export default function App() {
                         defaultValue={p.budget}
                       />
                     </label>
-                    Allergens
-                    <div className="checks">
-                      {opts.allergens.map((a) => (
-                        <label key={a}>
-                          <input
-                            type="checkbox"
-                            name="allergens"
-                            value={a}
-                            defaultChecked={p.allergens.includes(a)}
-                          />
-                          {a.replace("_", " ")}
-                        </label>
-                      ))}
-                    </div>
+                    <AllergenPicker
+                      options={opts.allergens}
+                      initialValues={p.allergens}
+                    />
                     <small>
                       Changing city, diet or allergens clears your cart.
                     </small>

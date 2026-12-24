@@ -26,6 +26,26 @@ const assert = require("node:assert/strict");
     }
     await page.getByText("Save preferences").click();
     await page.locator(".dialog").waitFor({ state: "hidden" });
+    await page.locator("header .city").click();
+    const picker = page.getByRole("combobox", { name: "Allergens" });
+    assert.equal(await page.locator(".dialog input[type=checkbox]").count(), 0);
+    await picker.selectOption("peanut");
+    await picker.selectOption("tree_nut");
+    assert.equal(await picker.locator("option[value=peanut]").count(), 0);
+    await page.getByText("Save preferences").click();
+    await page.locator(".dialog").waitFor({ state: "hidden" });
+    await page.reload();
+    await page.waitForSelector(".ideas button:enabled");
+    await page.locator("header .city").click();
+    for (const label of ["Peanut", "Tree nuts"]) {
+      await page.getByRole("button", { name: "Remove " + label }).click();
+    }
+    assert.equal(await picker.locator("option").count(), 8);
+    await page.getByText("Save preferences").click();
+    await page.locator(".dialog").waitFor({ state: "hidden" });
+    console.log(
+      "Allergen dropdown, multi-selection, reload and removal passed",
+    );
     const ask = async (text) => {
       const input = page.getByLabel("Message Genie");
       await input.fill(text);

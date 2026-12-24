@@ -381,7 +381,7 @@ summary:after {
   margin: 18px 0;
   gap: 14px;
 }
-.dialog input:not([type="checkbox"]),
+.dialog input,
 select {
   width: 100%;
   border-radius: 10px;
@@ -390,7 +390,28 @@ select {
   background: white;
   min-width: 0;
 }
-.checks {
+.allergen-picker {
+  display: grid;
+  gap: 8px;
+}
+.allergen-tags:empty {
+  display: none;
+}
+.allergen-tags button {
+  background: #ffede6;
+  color: #9f3616;
+  font-size: 14px;
+  gap: 6px;
+  border-radius: 20px;
+  padding: 7px 11px;
+}
+.allergen-tags button:hover {
+  background: #ffdbca;
+}
+.allergen-tags button svg {
+  width: 15px;
+}
+.allergen-tags {
   display: flex;
   gap: 9px;
   flex-wrap: wrap;
