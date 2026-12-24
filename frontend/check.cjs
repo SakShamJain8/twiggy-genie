@@ -11,6 +11,37 @@ const assert = require("node:assert/strict");
     await page.goto(process.env.APP_URL || "http://127.0.0.1:8000/");
     await page.waitForSelector(".ideas button:enabled");
     await page.screenshot({ path: "desktop.png" });
+    await page.getByRole("button", { name: "Menu", exact: true }).click();
+    const search = page.getByRole("searchbox", { name: "Search menu" });
+    await page.locator(".dish-row").first().waitFor();
+    await page
+      .getByLabel("Cuisine", { exact: true })
+      .selectOption("South Indian");
+    await page.getByLabel("Restaurant", { exact: true }).selectOption("R001");
+    await search.fill("Mysore Masala Dosa");
+    const dish = page.locator(".dish-row").first();
+    await dish.getByRole("button", { name: /Add Mysore/ }).click();
+    await page.locator("aside .item").first().waitFor();
+    await page.setViewportSize({ width: 375, height: 812 });
+    assert(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth,
+      ),
+    );
+    await dish.getByRole("button", { name: /Decrease/ }).click();
+    await page.locator(".dish-actions button:enabled").first().waitFor();
+    await page.getByRole("button", { name: "Clear filters" }).click();
+    await search.fill("Mysore Masala Dosa");
+    await dish.getByRole("button", { name: /Add Mysore/ }).click();
+    await page.locator("header .mobile").click();
+    await page.locator("aside.shown .item").first().waitFor();
+    await page.locator("aside.shown .mobile").click();
+    await dish.getByRole("button", { name: /Decrease/ }).click();
+    await page.getByText("Back to chat").click();
+    await page.setViewportSize({ width: 1366, height: 830 });
+    console.log(
+      "Desktop and mobile menu search, filters, cart and navigation passed",
+    );
     await page.locator("header .city").click();
     assert.equal(
       await page.locator("input[name=lat],input[name=lng]").count(),

@@ -19,6 +19,9 @@ import {
   X,
   History,
   MessageCirclePlus,
+  BookOpen,
+  Search,
+  ArrowLeft,
   Flame,
   IceCreamBowl,
   Soup,
@@ -191,7 +194,194 @@ function AllergenPicker({ options, initialValues }) {
   );
 }
 
+function Menu({ profile, cart, edit, busy, close, openProfile }) {
+  const [restaurants, setRestaurants] = useState(null);
+  const [query, setQuery] = useState("");
+  const [cuisine, setCuisine] = useState("");
+  const [restaurant, setRestaurant] = useState("");
+  const [failed, setFailed] = useState(false);
+  const [attempt, retry] = useState(0);
+  useEffect(() => {
+    let active = true;
+    setFailed(false);
+    api("restaurants")
+      .then((data) => {
+        if (active) setRestaurants(data.restaurants);
+      })
+      .catch(() => {
+        if (active) setFailed(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, [attempt]);
+  const term = query.trim().toLowerCase();
+  const places = (restaurants || []).filter(
+    (r) => !cuisine || r.cuisine === cuisine,
+  );
+  const matches = places
+    .filter((r) => !restaurant || r.id === restaurant)
+    .map((r) => ({
+      ...r,
+      dishes: r.dishes.filter((d) =>
+        [r.name, r.cuisine, d.name].join(" ").toLowerCase().includes(term),
+      ),
+    }))
+    .filter((r) => r.dishes.length);
+  const cuisines = [
+    ...new Set((restaurants || []).map((r) => r.cuisine)),
+  ].sort();
+  function reset() {
+    setQuery("");
+    setRestaurant("");
+    setCuisine("");
+  }
+  return (
+    <div className="menu-view">
+      <div className="row">
+        <h2>Menu</h2>
+        <span className="grow" />
+        <button onClick={close}>
+          <ArrowLeft />
+          Back to chat
+        </button>
+      </div>
+      <button className="menu-profile" onClick={openProfile}>
+        <SlidersHorizontal />
+        {profile.city} · {diets[profile.diet]}
+        {profile.allergens.length
+          ? " · Excluding " + profile.allergens.join(", ").replaceAll("_", " ")
+          : ""}
+      </button>
+      <div className="menu-controls">
+        <label>
+          <Search size={18} />
+          <input
+            type="search"
+            aria-label="Search menu"
+            placeholder="Search dishes or restaurants"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+        </label>
+        <select
+          aria-label="Cuisine"
+          value={cuisine}
+          onChange={(e) => {
+            setCuisine(e.target.value);
+            setRestaurant("");
+          }}
+        >
+          <option value="">All cuisines</option>
+          {cuisines.map((c) => (
+            <option key={c}>{c}</option>
+          ))}
+        </select>
+        <select
+          aria-label="Restaurant"
+          value={restaurant}
+          onChange={(e) => setRestaurant(e.target.value)}
+        >
+          <option value="">All restaurants</option>
+          {places.map((r) => (
+            <option key={r.id} value={r.id}>
+              {r.name}
+            </option>
+          ))}
+        </select>
+      </div>
+      {failed ? (
+        <div className="row">
+          Couldn’t load the menu.
+          <button onClick={() => retry(attempt + 1)}>Try again</button>
+        </div>
+      ) : !restaurants ? (
+        <p>Loading menu…</p>
+      ) : (
+        <>
+          <div className="menu-count row" aria-live="polite">
+            {matches.reduce((n, r) => n + r.dishes.length, 0)} dishes ·{" "}
+            {matches.length} open{" "}
+            {matches.length === 1 ? "restaurant" : "restaurants"}
+            <span className="grow" />
+            {(query || restaurant || cuisine) && (
+              <button onClick={reset}>Clear filters</button>
+            )}
+          </div>
+          <div
+            className="menu-results"
+            key={[term, restaurant, cuisine].join(":")}
+          >
+            {!matches.length && (
+              <p>No matches. Try another search or check your preferences.</p>
+            )}
+            {matches.map((r) => (
+              <div className="menu-group" key={r.id}>
+                <div className="row">
+                  <h3>{r.name}</h3>
+                  <span className="grow" />
+                  <b>★ {r.rating}</b>
+                </div>
+                <small>{r.cuisine}</small>
+                {r.dishes.map((d) => {
+                  const qty =
+                    cart.items.find((i) => i.id === d.id)?.quantity || 0;
+                  return (
+                    <div className="dish-row" key={d.id}>
+                      <div>
+                        <b>{d.name}</b>
+                        <small>
+                          ₹{d.price} · {d.eta_minutes} min · ★ {d.rating}
+                        </small>
+                        <small>
+                          {d.jain_friendly && d.veg_type === "veg"
+                            ? "Jain-friendly"
+                            : { veg: "Veg", egg: "Egg", nonveg: "Non-veg" }[
+                                d.veg_type
+                              ]}{" "}
+                          · Spice {d.spice_level}/5
+                        </small>
+                        <small>
+                          Allergens ·{" "}
+                          {d.allergens.join(", ").replaceAll("_", " ") ||
+                            "None listed"}
+                        </small>
+                      </div>
+                      <div className="dish-actions">
+                        {qty > 0 && (
+                          <>
+                            <button
+                              disabled={busy}
+                              aria-label={"Decrease " + d.name}
+                              onClick={() => edit(d, qty - 1)}
+                            >
+                              <Minus />
+                            </button>
+                            {qty}
+                          </>
+                        )}
+                        <button
+                          disabled={busy || qty >= 99}
+                          aria-label={"Add " + d.name}
+                          onClick={() => edit(d, qty + 1)}
+                        >
+                          {!qty && "Add"}
+                          <Plus />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            ))}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
 export default function App() {
+  const [menu, setMenu] = useState(false);
   const [p, P] = useState(initial),
     [opts, O] = useState({ cities: [], allergens: [] }),
     [cart, C] = useState({ items: [], total: 0 }),
@@ -280,6 +470,7 @@ export default function App() {
   }, [oid]);
   async function send(text) {
     if (busy || !ready || !text.trim()) return;
+    setMenu(false);
     I("");
     B(true);
     E("");
@@ -332,11 +523,16 @@ export default function App() {
     r.start();
   }
   async function edit(i, n) {
+    if (busy) return;
+    B(true);
+    E("");
     try {
       C(await api("cart", { dish_id: i.id, quantity: n, mode: "set" }));
-      M((a) => a.map((m) => ({ ...m, kind: "" })));
+      M((a) => a.map((m) => ({ ...m, kind: "", receipt: null })));
     } catch (e) {
       E(e.message);
+    } finally {
+      B(false);
     }
   }
   async function save(e) {
@@ -390,11 +586,21 @@ export default function App() {
         </button>
         <span className="grow" />
         <button
+          className="menu-toggle"
+          aria-pressed={menu}
+          disabled={!ready || busy}
+          onClick={() => setMenu(!menu)}
+        >
+          <BookOpen />
+          Menu
+        </button>
+        <button
           title="New chat"
           disabled={busy}
           onClick={async () => {
             try {
               await api("chat/reset", {});
+              setMenu(false);
               M([]);
               E("");
             } catch {
@@ -428,119 +634,138 @@ export default function App() {
       </header>
       <main>
         <section>
-          <div className="scroll">
-            {!msgs.length ? (
-              <div className="welcome">
-                <Genie />
-                <h1>
-                  Hey, I’m <em>Genie!</em>
-                </h1>
-                <p>What are you craving today?</p>
-                <div className="ideas">
-                  {prompts.map(([Icon, title, subtitle, text], n) => (
-                    <button
-                      disabled={busy || !ready}
-                      key={title}
-                      onClick={() => send(text)}
-                    >
-                      <i className={"tone" + n}>
-                        <Icon size={21} />
-                      </i>
-                      <div>
-                        {title}
-                        <small>{subtitle}</small>
-                      </div>
-                      <ArrowUpRight size={16} />
-                    </button>
-                  ))}
-                </div>
-              </div>
-            ) : (
-              msgs.map((m, n) => (
-                <article key={n}>
-                  <div className="bubble">{m.text}</div>
-                  <b>
-                    <Sparkles size={17} /> Genie
-                  </b>
-                  {!!m.tools.length && (
-                    <details>
-                      <summary>
-                        <Terminal size={14} /> {m.tools.length} tool calls
-                      </summary>
-                      {m.tools.map((v, k) => (
-                        <div key={k}>
-                          <b>{v.tool}</b>{" "}
-                          {Object.entries(v.args)
-                            .filter(([, x]) => x != null && String(x))
-                            .map(([a, x]) => a + " = " + x)
-                            .join(" · ")}
-                        </div>
-                      ))}
-                    </details>
-                  )}
-                  <div className="reply">{m.reply || "Checking…"}</div>
-                  {n === msgs.length - 1 &&
-                    ["preview", "second"].includes(m.kind) && (
-                      <div className="row">
-                        <button
-                          className="primary"
-                          disabled={busy}
-                          onClick={() => send("yes")}
-                        >
-                          <Check /> Yes, confirm
-                        </button>
-                        <button onClick={() => send("no")}>No thanks</button>
-                      </div>
-                    )}
-                </article>
-              ))
-            )}
-            {order && (
-              <div className="status">
-                <Clock3 size={16} /> Latest order · ₹{order.total} ·{" "}
-                {order.status.replaceAll("_", " ")}
-              </div>
-            )}
-            <div ref={end} />
-          </div>
-          <footer>
-            {!modal && err && <p role="alert">{err}</p>}
-            <div className="row">
-              {settings}
-              <span className="grow" />
-              <button title="Read replies aloud" onClick={() => V(!voice)}>
-                {voice ? <Volume2 /> : <VolumeX />}
-              </button>
-            </div>
-            <form
-              className="composer"
-              onSubmit={(e) => {
-                e.preventDefault();
-                send(input);
-              }}
-            >
-              <input
-                ref={field}
-                value={input}
-                onChange={(e) => I(e.target.value)}
-                placeholder="Ask Genie for a dish, cuisine or budget…"
-                aria-label="Message Genie"
+          {menu ? (
+            <>
+              <Menu
+                key={JSON.stringify([p.city, p.diet, p.allergens])}
+                profile={p}
+                cart={cart}
+                edit={edit}
+                busy={busy}
+                close={() => setMenu(false)}
+                openProfile={() => D("profile")}
               />
-              <button type="button" title="Voice input" onClick={listen}>
-                <Mic />
-              </button>
-              <button
-                className="primary"
-                disabled={busy || !ready}
-                title="Send"
-              >
-                <ArrowUp size={23} />
-              </button>
-            </form>
-            <small>
-              <ShieldCheck size={14} /> You confirm before every order
-            </small>
-          </footer>
+              {!modal && err && <p role="alert">{err}</p>}
+            </>
+          ) : (
+            <>
+              <div className="scroll">
+                {!msgs.length ? (
+                  <div className="welcome">
+                    <Genie />
+                    <h1>
+                      Hey, I’m <em>Genie!</em>
+                    </h1>
+                    <p>What are you craving today?</p>
+                    <div className="ideas">
+                      {prompts.map(([Icon, title, subtitle, text], n) => (
+                        <button
+                          disabled={busy || !ready}
+                          key={title}
+                          onClick={() => send(text)}
+                        >
+                          <i className={"tone" + n}>
+                            <Icon size={21} />
+                          </i>
+                          <div>
+                            {title}
+                            <small>{subtitle}</small>
+                          </div>
+                          <ArrowUpRight size={16} />
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ) : (
+                  msgs.map((m, n) => (
+                    <article key={n}>
+                      <div className="bubble">{m.text}</div>
+                      <b>
+                        <Sparkles size={17} /> Genie
+                      </b>
+                      {!!m.tools.length && (
+                        <details>
+                          <summary>
+                            <Terminal size={14} /> {m.tools.length} tool calls
+                          </summary>
+                          {m.tools.map((v, k) => (
+                            <div key={k}>
+                              <b>{v.tool}</b>{" "}
+                              {Object.entries(v.args)
+                                .filter(([, x]) => x != null && String(x))
+                                .map(([a, x]) => a + " = " + x)
+                                .join(" · ")}
+                            </div>
+                          ))}
+                        </details>
+                      )}
+                      <div className="reply">{m.reply || "Checking…"}</div>
+                      {n === msgs.length - 1 &&
+                        ["preview", "second"].includes(m.kind) && (
+                          <div className="row">
+                            <button
+                              className="primary"
+                              disabled={busy}
+                              onClick={() => send("yes")}
+                            >
+                              <Check /> Yes, confirm
+                            </button>
+                            <button onClick={() => send("no")}>
+                              No thanks
+                            </button>
+                          </div>
+                        )}
+                    </article>
+                  ))
+                )}
+                {order && (
+                  <div className="status">
+                    <Clock3 size={16} /> Latest order · ₹{order.total} ·{" "}
+                    {order.status.replaceAll("_", " ")}
+                  </div>
+                )}
+                <div ref={end} />
+              </div>
+              <footer>
+                {!modal && err && <p role="alert">{err}</p>}
+                <div className="row">
+                  {settings}
+                  <span className="grow" />
+                  <button title="Read replies aloud" onClick={() => V(!voice)}>
+                    {voice ? <Volume2 /> : <VolumeX />}
+                  </button>
+                </div>
+                <form
+                  className="composer"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    send(input);
+                  }}
+                >
+                  <input
+                    ref={field}
+                    value={input}
+                    onChange={(e) => I(e.target.value)}
+                    placeholder="Ask Genie for a dish, cuisine or budget…"
+                    aria-label="Message Genie"
+                  />
+                  <button type="button" title="Voice input" onClick={listen}>
+                    <Mic />
+                  </button>
+                  <button
+                    className="primary"
+                    disabled={busy || !ready}
+                    title="Send"
+                  >
+                    <ArrowUp size={23} />
+                  </button>
+                </form>
+                <small>
+                  <ShieldCheck size={14} /> You confirm before every order
+                </small>
+              </footer>
+            </>
+          )}
         </section>
         <aside className={modal === "cart" ? "shown" : ""}>
           <div className="row">
@@ -557,9 +782,23 @@ export default function App() {
               <Bag />
               <h3>Your cart is empty</h3>
               <p>
-                Ask Genie to find a meal and
-                <br /> your picks will appear here.
+                {menu
+                  ? "Add a dish from the menu."
+                  : "Ask Genie or browse the menu."}
               </p>
+              {!menu && (
+                <button
+                  className="browse-menu"
+                  disabled={busy || !ready}
+                  onClick={() => {
+                    D("");
+                    setMenu(true);
+                  }}
+                >
+                  <BookOpen />
+                  Browse menu
+                </button>
+              )}
             </div>
           ) : (
             <div className="items">

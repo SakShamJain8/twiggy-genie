@@ -557,3 +557,168 @@ input {
   gap: 8px;
   min-width: 0;
 }
+.menu-toggle,
+.browse-menu,
+.dish-actions {
+  color: #b93611;
+  background: #ffede5;
+  border-radius: 12px;
+}
+.menu-toggle[aria-pressed="true"],
+.menu-toggle:hover,
+.browse-menu:hover {
+  background: #ffd9c9;
+}
+.browse-menu {
+  margin: 16px auto 0;
+}
+.menu-view {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  height: 100%;
+}
+.menu-view h2 {
+  font-size: 30px;
+}
+.menu-profile {
+  padding: 5px 0;
+  font-size: 14px;
+  color: var(--muted);
+  align-self: flex-start;
+  text-align: left;
+}
+.menu-controls {
+  display: grid;
+  grid-template-columns: 2fr 1fr 1.35fr;
+  gap: 9px;
+  margin: 14px 0 4px;
+}
+.menu-controls label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 11px;
+  background: white;
+  border: 1px solid #dad2cb;
+  border-radius: 10px;
+  min-width: 0;
+}
+.menu-controls label:focus-within {
+  outline: 2px solid var(--accent);
+}
+.menu-controls input {
+  width: 100%;
+  min-width: 0;
+  outline: 0;
+  border: none;
+}
+.menu-count {
+  font-size: 14px;
+  color: var(--muted);
+  min-height: 42px;
+}
+.menu-count button {
+  color: #b93611;
+}
+.menu-results {
+  overflow-y: auto;
+  scrollbar-width: thin;
+  padding-right: 4px;
+}
+.menu-group {
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  padding: 18px 22px 4px;
+  margin-bottom: 16px;
+}
+.menu-group h3 {
+  margin: 0;
+}
+.menu-group > .row b {
+  color: #34794b;
+}
+.menu-group > small {
+  margin-bottom: 14px;
+}
+.dish-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  border-top: 1px solid var(--line);
+  padding: 16px 0;
+}
+.dish-actions {
+  display: flex;
+  align-items: center;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+.dish-actions button {
+  gap: 4px;
+  padding: 9px;
+}
+.dish-actions button:hover {
+  background: #ffdbca;
+}
+@media (max-width: 1000px) {
+  .menu-controls {
+    grid-template-columns: 1fr 1fr;
+  }
+  .menu-controls label {
+    grid-column: 1/-1;
+  }
+}
+@media (max-width: 540px) {
+  .menu-toggle svg {
+    display: none;
+  }
+  .menu-toggle {
+    font-size: 13px;
+    padding: 7px;
+  }
+  .menu-group {
+    padding: 14px 12px 2px;
+  }
+  .dish-actions button {
+    padding: 7px;
+  }
+  .menu-controls {
+    margin-top: 6px;
+  }
+  .menu-controls select {
+    font-size: 13px;
+  }
+  .menu-view h2 {
+    font-size: 25px;
+  }
+  .menu-count {
+    font-size: 13px;
+  }
+  .menu-profile {
+    font-size: 13px;
+  }
+}
+@media (max-width: 390px) {
+  header .city {
+    max-width: 85px;
+    overflow: hidden;
+    white-space: nowrap;
+  }
+  header .city svg {
+    display: none;
+  }
+  header button {
+    padding: 4px;
+  }
+  header strong {
+    font-size: 18px;
+  }
+}
+@media (max-width: 350px) {
+  header strong {
+    display: none;
+  }
+}
