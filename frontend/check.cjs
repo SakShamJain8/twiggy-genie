@@ -6,11 +6,48 @@ const assert = require("node:assert/strict");
     const page = await browser.newPage({
       viewport: { width: 1366, height: 830 },
     });
-    page.setDefaultTimeout(12000);
+    page.setDefaultTimeout(23000);
     page.on("pageerror", (e) => console.error(e.message));
     await page.goto(process.env.APP_URL || "http://127.0.0.1:8000/");
     await page.waitForSelector(".ideas button:enabled");
     await page.screenshot({ path: "desktop.png" });
+    await page.locator("header .city").click();
+    assert.equal(
+      await page.locator("input[name=lat],input[name=lng]").count(),
+      0,
+    );
+    for (const [name, value] of Object.entries({
+      building: "42B",
+      floor: "3",
+      street: "12th Main Road",
+      area: "Indiranagar",
+    })) {
+      await page.locator("input[name=" + name + "]").fill(value);
+    }
+    await page.getByText("Save preferences").click();
+    await page.locator(".dialog").waitFor({ state: "hidden" });
+    const ask = async (text) => {
+      const input = page.getByLabel("Message Genie");
+      await input.fill(text);
+      await input.press("Enter");
+      await page.getByText(text, { exact: true }).waitFor();
+      await page.waitForSelector(
+        '.composer button[type="submit"]:enabled, .composer .primary:enabled',
+      );
+    };
+    await ask("show me dosa options");
+    await page.reload();
+    await page.getByText("show me dosa options", { exact: true }).waitFor();
+    await ask("the second one");
+    assert(
+      (await page.locator(".reply").last().innerText()).includes(
+        "42B, Floor 3, 12th Main Road, Indiranagar",
+      ),
+    );
+    await ask("make it two");
+    assert((await page.locator(".reply").last().innerText()).includes("2 ×"));
+    await ask("clear cart");
+    await page.getByTitle("New chat").click();
     await page.getByText("Something spicy").click();
     await page.getByText("Yes, confirm").waitFor();
     await page.getByText("Yes, confirm").click();

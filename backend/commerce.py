@@ -104,12 +104,27 @@ class Profile(BaseModel):
     allergens: list[str] = []
     city: str = "Bengaluru"
     budget: int = Field(500, gt=0, le=100000)
-    address: str = Field("City centre", min_length=1, max_length=200)
+    address: str = Field("City centre", min_length=1, max_length=240)
+    building: str = Field("", max_length=60)
+    floor: str = Field("", max_length=24)
+    street: str = Field("", max_length=72)
+    area: str = Field("", max_length=60)
     lat: float | None = Field(None, ge=-90, le=90)
     lng: float | None = Field(None, ge=-180, le=180)
 
     @model_validator(mode="after")
     def check(self):
+        self.building, self.floor, self.street, self.area = (
+            value.strip()
+            for value in (self.building, self.floor, self.street, self.area)
+        )
+        if any((self.building, self.floor, self.street, self.area)):
+            floor = self.floor
+            if floor and "floor" not in floor.lower():
+                floor = f"Floor {floor}"
+            self.address = ", ".join(
+                filter(None, (self.building, floor, self.street, self.area))
+            )
         if suspicious(self.address) or len(self.address.splitlines()) > 1:
             raise ValueError(
                 "Enter a single-line delivery address without commands or links."

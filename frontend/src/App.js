@@ -142,7 +142,16 @@ export default function App() {
   const [p, P] = useState(initial),
     [opts, O] = useState({ cities: [], allergens: [] }),
     [cart, C] = useState({ items: [], total: 0 }),
-    [msgs, M] = useState([]),
+    [msgs, M] = useState(() => {
+      try {
+        const cached = JSON.parse(sessionStorage.twiggyChat || "null");
+        return cached?.session === sessionStorage.twiggy && cached?.messages
+          ? cached.messages
+          : [];
+      } catch {
+        return [];
+      }
+    }),
     [input, I] = useState(""),
     [busy, B] = useState(false),
     [modal, D] = useState(""),
@@ -151,6 +160,15 @@ export default function App() {
     [orders, H] = useState([]),
     [order, A] = useState(null),
     [ready, R] = useState(false);
+  useEffect(() => {
+    if (!ready || busy) return;
+    if (!msgs.length) sessionStorage.removeItem("twiggyChat");
+    else
+      sessionStorage.twiggyChat = JSON.stringify({
+        session: sessionStorage.twiggy,
+        messages: msgs.slice(-40),
+      });
+  }, [msgs, busy, ready]);
   const end = useRef(),
     field = useRef();
   const load = useCallback(async () => {
@@ -163,6 +181,7 @@ export default function App() {
     R(true);
   }, []);
   const guest = useCallback(async () => {
+    M([]);
     sessionStorage.twiggy = (await api("eval/token", initial)).token;
     await load();
   }, [load]);
@@ -233,8 +252,11 @@ export default function App() {
       });
       if (voice && window.speechSynthesis)
         window.speechSynthesis.speak(new SpeechSynthesisUtterance(m.reply));
-    } catch (e) {
-      E(e.message);
+    } catch {
+      m.reply =
+        "I lost the connection. Please check your cart and recent orders before retrying.";
+      m.kind = "error";
+      M((a) => [...a.slice(0, -1), { ...m }]);
     } finally {
       try {
         C(await api("cart"));
@@ -274,8 +296,6 @@ export default function App() {
           {
             ...data,
             allergens: f.getAll("allergens"),
-            lat: data.lat || null,
-            lng: data.lng || null,
           },
           "PUT",
         );
@@ -285,7 +305,9 @@ export default function App() {
         ).token;
       }
       await load();
-      M([]);
+      if (modal === "profile")
+        M((a) => a.map((m) => ({ ...m, kind: "", receipt: null })));
+      else M([]);
       D("");
       E("");
     } catch (e) {
@@ -315,8 +337,15 @@ export default function App() {
         <span className="grow" />
         <button
           title="New chat"
-          onClick={() => {
-            if (!busy) M([]);
+          disabled={busy}
+          onClick={async () => {
+            try {
+              await api("chat/reset", {});
+              M([]);
+              E("");
+            } catch {
+              E("Please try starting a new chat again.");
+            }
           }}
         >
           <MessageCirclePlus /> <span>New chat</span>
@@ -455,8 +484,7 @@ export default function App() {
               </button>
             </form>
             <small>
-              <ShieldCheck size={14} /> You confirm before every order ·{" "}
-              {opts.gemini ? "Gemini" : "Local mode"}
+              <ShieldCheck size={14} /> You confirm before every order
             </small>
           </footer>
         </section>
@@ -585,6 +613,52 @@ export default function App() {
               <form key={modal} onSubmit={save}>
                 {modal === "profile" ? (
                   <>
+                    <div className="address-row">
+                      <label>
+                        Building no.
+                        <input
+                          name="building"
+                          maxLength={60}
+                          placeholder="e.g. 42B"
+                          autoComplete="address-line1"
+                          defaultValue={
+                            p.building ||
+                            (!p.street && !p.area && p.address !== "City centre"
+                              ? p.address
+                              : "")
+                          }
+                        />
+                      </label>
+                      <label>
+                        Floor
+                        <input
+                          name="floor"
+                          maxLength={24}
+                          placeholder="e.g. 3"
+                          defaultValue={p.floor || ""}
+                        />
+                      </label>
+                    </div>
+                    <label>
+                      Street
+                      <input
+                        name="street"
+                        maxLength={72}
+                        placeholder="e.g. 12th Main Road"
+                        autoComplete="address-line2"
+                        defaultValue={p.street || ""}
+                      />
+                    </label>
+                    <label>
+                      Area
+                      <input
+                        name="area"
+                        maxLength={60}
+                        placeholder="e.g. Indiranagar"
+                        autoComplete="address-line3"
+                        defaultValue={p.area || ""}
+                      />
+                    </label>
                     <label>
                       City
                       <select name="city" defaultValue={p.city}>
@@ -593,25 +667,6 @@ export default function App() {
                         ))}
                       </select>
                     </label>
-                    <label>
-                      Address
-                      <input required name="address" defaultValue={p.address} />
-                    </label>
-                    <div className="row">
-                      {["lat", "lng"].map((k) => (
-                        <input
-                          key={k}
-                          type="number"
-                          step="any"
-                          placeholder={k === "lat" ? "Latitude" : "Longitude"}
-                          name={k}
-                          defaultValue={p[k]}
-                        />
-                      ))}
-                    </div>
-                    <small>
-                      ETA uses the city centre unless both coordinates are set.
-                    </small>
                     <label>
                       Diet
                       <select name="diet" defaultValue={p.diet}>
@@ -646,7 +701,9 @@ export default function App() {
                         </label>
                       ))}
                     </div>
-                    <small>Saving preferences clears your cart.</small>
+                    <small>
+                      Changing city, diet or allergens clears your cart.
+                    </small>
                   </>
                 ) : (
                   <>

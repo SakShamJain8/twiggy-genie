@@ -14,7 +14,7 @@ npm.cmd --prefix frontend run build
 .venv/Scripts/python -m uvicorn backend.main:app --port 8000
 ```
 
-On macOS or Linux use .venv/bin/python and npm. Open [Genie](http://127.0.0.1:8000/) or the [API docs](http://127.0.0.1:8000/docs). Guests start in Bengaluru with vegetarian preferences and ₹500. Click the city to edit preferences. Sign up via Log in to keep an account. The address label appears at checkout. Supply latitude and longitude for address-specific travel times.
+On macOS or Linux use .venv/bin/python and npm. Open [Genie](http://127.0.0.1:8000/) or the [API docs](http://127.0.0.1:8000/docs). Guests start in Bengaluru with vegetarian preferences and ₹500. Click the city to edit preferences. Sign up via Log in to keep an account. Enter building number, floor, street, area and city. The full address appears at checkout. Address-only edits keep the cart and invalidate the old preview. Browser ETA uses the selected city centre because the app does not geocode street addresses.
 
 ### Gemini
 
@@ -25,9 +25,9 @@ GEMINI_API_KEY=replace-with-your-key
 GEMINI_MODEL=gemini-3.1-flash-lite
 ```
 
-Get a key from [Google AI Studio](https://aistudio.google.com/apikey). The server uses the [Google Gen AI SDK](https://ai.google.dev/gemini-api/docs/structured-output) to parse English or Hinglish into a typed plan. For planning, Google receives the screened user message and cart line count. No profile object, bearer token, confirmation ID or restaurant description is included. The model only selects preferences and edit actions. If the key is absent the footer says Local mode and a limited rule parser runs. With a key, model failures stop the request. Speech recognition and synthesis depend on the browser and may use browser vendor services.
+Get a key from [Google AI Studio](https://aistudio.google.com/apikey). The server uses the [Google Gen AI SDK](https://ai.google.dev/gemini-api/docs/structured-output) to parse English or Hinglish into a typed plan. For planning, Google receives the screened message, numeric cart details, diet labels and prior ordering constraints. No profile object, bearer token, confirmation ID or restaurant description is included. The model only selects preferences and edit actions. Simple edits and numbered choices are resolved locally. If no key is set or Google is unreachable, the local parser handles supported requests. Ambiguous requests prompt a question. Invalid model plans cannot execute checkout. Speech recognition and synthesis depend on the browser and may use browser vendor services.
 
-Try “something spicy under ₹300 in 30 minutes, no peanuts, I'm vegetarian”. Try “paneer”, “make it two” and “swap the paneer for something less spicy” on a fresh cart. Use “my usual” to repeat a previous single-line order. “Clear cart” resets constraints. A new chat preserves the cart and discards the displayed confirmation. Try “track order” or “cancel order”.
+Try “something spicy under ₹300 in 30 minutes, no peanuts, I'm vegetarian”. Try “paneer”, “make it two” and “swap the paneer for something less spicy” on a fresh cart. Use “my usual” to repeat a previous single-line order. “Clear cart” resets constraints. A new chat preserves the cart and discards the displayed confirmation. Try “show me dosa options”, “the second one”, “make it two” and “how much is it?”. The last 40 exchanges survive a reload in the same tab. Try “track order” or “cancel order”.
 
 ## Test token and MCP
 
@@ -72,7 +72,7 @@ The default evaluation isolates SQLite in a temporary folder, uses fresh tokens 
 
 | Run | Success | Detected violations | Mean calls | Mean latency | Model cost |
 | --- | --- | --- | --- | --- | --- |
-| Local parser, Windows | 35/40 (87.5%) | 0 | 3.12 | 0.426 s | USD 0 |
+| Local parser, Windows | 35/40 (87.5%) | 0 | 3.12 | 0.409 s | USD 0 |
 
 [Per-intent output](benchmark.txt) gives ID, result, first outcome, calls, seconds and first cart total. No live Gemini benchmark was run. The SDK test mocks the provider response. For a live cost estimate set INPUT_PER_MILLION and OUTPUT_PER_MILLION to the applicable USD token rates in .env and run with --gemini. Without rates it reports token counts and unknown cost. Infrastructure is excluded.
 

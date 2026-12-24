@@ -163,9 +163,11 @@ def me():
 @api.put("/api/profile")
 def change(p: Profile):
     with db() as c:
+        old = profile(c)
+        reset = (p.city, p.diet, p.allergens) != (old.city, old.diet, old.allergens)
         c.execute(
-            "update users set profile=?,cart='{}',state='{}' where id=?",
-            (p.model_dump_json(), user.get()),
+            "update users set profile=?,cart=case when ? then '{}' else cart end,state=case when ? then '{}' else json_remove(state,'$.id','$.choices') end where id=?",
+            (p.model_dump_json(), reset, reset, user.get()),
         )
         c.execute("delete from previews where uid=?", (user.get(),))
     return me()
@@ -237,6 +239,17 @@ api.post("/api/orders/{order_id}/cancel")(shop.cancel_order)
 class Message(BaseModel):
     receipt: str | None = None
     text: str = Field(min_length=1, max_length=1000)
+
+
+@api.post("/api/chat/reset")
+def reset_chat():
+    with db() as c:
+        c.execute(
+            "update users set state=case when cart='{}' then '{}' else json_remove(state,'$.id','$.choices','$.pending','$.alternatives','$.quantity_target') end where id=?",
+            (user.get(),),
+        )
+        c.execute("delete from previews where uid=?", (user.get(),))
+    return {"ok": True}
 
 
 @api.post("/api/chat")
