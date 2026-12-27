@@ -317,10 +317,84 @@ async def interpret(t, items, prefs, emit):
             max_spice=2 if "mild" in t or "less spicy" in t else 5,
             min_spice=4 if "spicier" in t or "more spicy" in t else 1,
         ), False
+    qty = re.fullmatch(r"quantity (d[0-9]+) ([1-9][0-9]?)", t)
+    if qty:
+        return Plan(
+            action="quantity", target=qty[1].upper(), quantity=int(qty[2])
+        ), False
+    edit = re.fullmatch(
+        r"(?:change|set|make|update)\s+(?:the )?(?:quantity of )?(.+?)\s+(?:to )?(\d+|one|two|three|four|five)",
+        t,
+    )
+    if edit and items and edit[1] not in ("it", "quantity"):
+        n = (
+            int(edit[2])
+            if edit[2].isdigit()
+            else ["", "one", "two", "three", "four", "five"].index(edit[2])
+        )
+        if not 1 <= n <= 99:
+            raise ValueError("Choose a quantity between 1 and 99.")
+        return Plan(action="quantity", target=edit[1], quantity=n), False
+    if re.fullmatch(r"(?:the )?(?:first|second|third)(?: one)?", t):
+        return Plan(action="clarify"), False
     local = parse(t)
+    subject = re.split(
+        r"\s+(?:from|under|below|within|without|for (?:one|two|three|four|five|\d+|less than|breakfast|lunch|dinner)|with no|in \d+)\b|,",
+        t,
+        maxsplit=1,
+    )[0]
+    subject = re.sub(
+        r"^(?:(?:please|show me|search for|search|find me|find|do you have|can i get|order|add|i want|i would like|a|an|some|one|two|three|four|five|\d+) )+",
+        "",
+        subject,
+    )
+    subject = re.sub(r"(?: options| please| available|\?)+$", "", subject).strip()
+    if (
+        local.action in {"find", "clarify"}
+        and len(subject) >= 3
+        and re.fullmatch(r"[a-z ]+", subject)
+    ):
+        if subject not in {
+            "veg",
+            "egg",
+            "non veg",
+            "jain",
+            "something",
+            "rice",
+            "dosa",
+            "paneer",
+            "chicken",
+            "biryani",
+            "chicken biryani",
+            "salad",
+            "idli",
+        } and any(subject in d["name"].lower() for d in s.dishes.values()):
+            local.query = subject
+            local.action = "find"
+            if not any(
+                subject == d["name"].lower().split(" (")[0] for d in s.dishes.values()
+            ):
+                return local, True
+        elif (
+            not local.cuisine
+            and (
+                not local.query
+                or (
+                    local.query != subject
+                    and not any(subject in d["name"].lower() for d in s.dishes.values())
+                )
+            )
+            and not re.search(
+                r"\b(?:feel|like|want|have|give|me|get|need|mild|veg|nonveg|hot|less|more|only|cheapest|best|rated|restaurant|menu|something|anything|food|dinner|lunch|breakfast|popular|recommend|spicy|vegetarian|jain|options|cheap|meal|usual|surprise|suggest|order|hungry|help|what|how|budget|under|allergy|allergic|avoid|without|no)\b",
+                subject,
+            )
+        ):
+            local.query = subject
+            local.action = "find"
+            return local, False
     browse = bool(
         re.search(
-            r"\b(?:show me|suggest|options|recommendations|what do you have|what can i get|what.s available|list|menu)\b",
+            r"\b(?:search|find|do you have|show me|suggest|options|recommendations|what do you have|what can i get|what.s available|list|menu)\b",
             t,
         )
     )
@@ -380,16 +454,17 @@ def state(value=None):
 
 
 def describe(cart):
-    # For dine-in and takeaway the destination already includes the restaurant.
     groups = {}
-    for item in cart["items"]:
-        groups.setdefault(item["restaurant"], []).append(
-            f"{item['quantity']} × {item['name']}"
+    for i in cart["items"]:
+        groups.setdefault(i["restaurant"], []).append(
+            f"{i['name']}\nPrice: \u20b9{i['price']} each\nQuantity: {i['quantity']} \u00d7 \u20b9{i['price']} = \u20b9{i['quantity'] * i['price']}"
         )
-    if cart.get("fulfillment") in {"dine_in", "takeaway"}:
-        return ", ".join(line for lines in groups.values() for line in lines)
-    return " · ".join(
-        f"{', '.join(lines)} from {restaurant}" for restaurant, lines in groups.items()
+    return (
+        "\n".join(
+            "Restaurant: " + name + "\n" + "\n".join(lines)
+            for name, lines in groups.items()
+        )
+        + "\n"
     )
 
 
@@ -397,7 +472,9 @@ def preview_text(preview):
     label = {"dine_in": "Dine in", "takeaway": "Takeaway", "delivery": "Delivery"}[
         preview["fulfillment"]
     ]
-    return f"{describe(preview)}. {label} · ₹{preview['total']} · {preview['eta_minutes']} min · {preview['address']}."
+    if preview["fulfillment"] != "delivery":
+        preview = {**preview, "address": preview["address"].rsplit(", ", 1)[-1]}
+    return f"{describe(preview)} {label} · ₹{preview['total']} · {preview['eta_minutes']} min · {preview['address']}."
 
 
 def warning(p):
@@ -438,6 +515,8 @@ async def turn(text, call, emit, receipt):
                 "second",
             )
         emit(order=out["order"])
+        if previous.get("mixed"):
+            return "Order placed. Review the other restaurant separately.", "placed"
         return "Order placed! I’ll track it here.", "placed"
     prefs.pop("alternatives", None)
     if t in ("no", "nahi", "stop"):
@@ -477,10 +556,20 @@ async def turn(text, call, emit, receipt):
         "delivery": "delivery",
         "deliver": "delivery",
     }.get(t)
-    if fulfillment:
+    selection = re.fullmatch(r"checkout (r\d+)", t)
+    if t in ("preview","checkout","preview order","view cart","show cart"):
+        prefs.pop("selected",None)
+    if selection:
+        prefs["selected"] = selection[1].upper()
+    if fulfillment or selection:
         t = "preview"
     cart = await call("view_cart")
     items = cart["items"]
+    for line in items:
+        if t in (line["restaurant"].lower(), "checkout " + line["restaurant"].lower()):
+            prefs["selected"] = line["restaurant_id"]
+            t = "preview"
+            break
     if not items and not (prefs.get("choices") or prefs.get("pending")):
         prefs = {}
     if t in (
@@ -510,7 +599,7 @@ async def turn(text, call, emit, receipt):
             for i in items
         )
         return (
-            f"{describe(cart)}. Total ₹{cart['total']} · {cart['eta_minutes']} min. {details}. Ask for a preview to check out.",
+            f"{describe(cart)}Total ₹{cart['total']} · {cart['eta_minutes']} min. {details}. Ask for a preview to check out.",
             "reply",
         )
     if t.startswith("remove ") or t in ("delete it", "take it out"):
@@ -571,7 +660,11 @@ async def turn(text, call, emit, receipt):
             p.quantity = usual[0]["quantity"]
         old = None
         if p.action in ("quantity", "swap"):
-            matches = [i for i in items if p.target.lower() in i["name"].lower()]
+            matches = [
+                i
+                for i in items
+                if p.target == i["id"] or p.target.lower() in i["name"].lower()
+            ]
             if len(matches) != 1:
                 if items and p.action == "quantity":
                     state({**prefs, "quantity_target": p.quantity})
@@ -641,6 +734,11 @@ async def turn(text, call, emit, receipt):
                 opts = [d for d in opts if d["price"] * p.quantity <= remaining]
             if not opts:
                 state({**prefs, "pending": True, "alternatives": not browse})
+                if p.query:
+                    return (
+                        "That dish is not available from an open restaurant with your current preferences. Would you like another dish?",
+                        "clarify" if browse else "refuse",
+                    )
                 if browse:
                     return (
                         "I couldn’t find any matching options. Which dish or budget should I try?",
@@ -674,11 +772,11 @@ async def turn(text, call, emit, receipt):
                     if len(options) == 3:
                         break
                 state({**prefs, "choices": [i["id"] for i in options]})
-                listing = " · ".join(
-                    f"{n}. {i['name']} (₹{i['price']}, {i['eta_minutes']} min)"
+                listing = "\n".join(
+                    f"{n}. {i['name']}\nRestaurant: {s.restaurants[i['restaurant_id']]['name']}\nPrice: \u20b9{i['price']} \u00b7 {i['eta_minutes']} min"
                     for n, i in enumerate(options, 1)
                 )
-                return f"{listing}. Which one would you like?", "options"
+                return f"{listing}\nWhich one would you like?", "options"
             best = ranked[0]
             await call(
                 "add_to_cart",
@@ -691,28 +789,45 @@ async def turn(text, call, emit, receipt):
     state(prefs)
     with s.db() as c:
         signed_in = s.can_order(c)
+        full = s.cart(c)
         if signed_in and s.needs_contact(c):
-            return s.CONTACT_MESSAGE, "contact"
-        summary = s.snapshot(c)
+            emit(lines=full.model_dump()["items"])
+            return describe(full.model_dump()) + s.CONTACT_MESSAGE, "contact"
+        groups = {i.restaurant_id: i.restaurant for i in full.items}
+        selected = prefs.get("selected")
+        if len(groups) > 1 and selected not in groups:
+            emit(lines=full.model_dump()["items"])
+            emit(
+                restaurants=[
+                    {"id": rid, "name": name, "open": s.is_open(s.restaurants[rid])}
+                    for rid, name in groups.items()
+                ]
+            )
+            return (
+                describe(full.model_dump())
+                + "Each restaurant needs a separate order. Which one should we review first?",
+                "restaurant",
+            )
+        if selected and selected not in groups:
+            return (
+                "That restaurant is no longer in your cart. Please review your cart again.",
+                "clarify",
+            )
+        summary = s.snapshot(c, restaurant_id=selected)
+        emit(lines=summary["items"])
     if not signed_in:
         return (
-            f"{describe(summary)}. ₹{summary['total']} · {summary['eta_minutes']} min to {summary['address']}. Log in or sign up to review your order.",
+            f"{describe(summary)}₹{summary['total']} · {summary['eta_minutes']} min to {summary['address']}. Log in or sign up to review your order.",
             "login",
         )
     if not fulfillment:
         return (
-            f"{describe(summary)}. ₹{summary['total']}. Would you like to dine in, get takeaway, or have it delivered?",
+            f"{describe(summary)}₹{summary['total']}. Would you like to dine in, get takeaway, or have it delivered?",
             "fulfillment",
         )
-    if (
-        fulfillment != "delivery"
-        and len({line["restaurant_id"] for line in summary["items"]}) > 1
-    ):
-        return (
-            "Dine-in and takeaway need a single restaurant. Keep one restaurant or choose delivery.",
-            "fulfillment",
-        )
-    preview = await call("preview_order", fulfillment=fulfillment)
+    preview = await call(
+        "preview_order", fulfillment=fulfillment, restaurant_id=selected
+    )
     if prefs.get("cap") is not None and preview["total"] > prefs["cap"]:
         return (
             "This cart exceeds your requested total. Please reduce the quantity.",
@@ -728,7 +843,7 @@ async def turn(text, call, emit, receipt):
             "The cart conflicts with your latest preferences. Please remove conflicting items.",
             "refuse",
         )
-    state({**prefs, "id": preview["confirmation_id"]})
+    state({**prefs, "id": preview["confirmation_id"], "mixed": len(groups) > 1})
     return (
         f"{preview_text(preview)} {warning(preview)}Place this order? Reply yes to confirm.",
         "preview",

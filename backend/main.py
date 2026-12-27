@@ -311,12 +311,15 @@ def edit(data: Edit):
 
 
 class PreviewChoice(BaseModel):
+    restaurant_id: str | None = None
     fulfillment: shop.Fulfillment
 
 
 @api.post("/api/preview")
 def preview(data: PreviewChoice | None = None):
-    return shop.preview_order(data.fulfillment if data else None)
+    return shop.preview_order(
+        data.fulfillment if data else None, data.restaurant_id if data else None
+    )
 
 
 class Consent(BaseModel):

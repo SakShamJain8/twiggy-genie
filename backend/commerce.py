@@ -351,6 +351,7 @@ class Results(BaseModel):
 
 
 class Line(Dish):
+    is_open: bool = True
     quantity: int
     restaurant: str
 
@@ -417,6 +418,18 @@ mcp = FastMCP(
 )
 
 
+def ist_minute():
+    return (int(time.time() // 60) + 330) % 1440
+
+
+def is_open(r):
+    if not r["is_open"]:
+        return False
+    start, end = (int(t[:2]) * 60 + int(t[3:]) for t in r["open_hours"].split("-"))
+    now = ist_minute()
+    return start <= now < end if start <= end else now >= start or now < end
+
+
 @mcp.tool()
 def search_restaurants(
     query: str = "",
@@ -431,15 +444,16 @@ def search_restaurants(
     exclude_allergens: list[str] | None = None,
     restaurant_name: str = "",
     city: str = "",
+    include_closed: bool = False,
 ) -> Results:
-    """Open local restaurants and matching profile-safe dishes. max_price is per item, max_eta in minutes, min_rating for restaurant. Check cart total before preview."""
+    """Local restaurants and matching profile-safe dishes. Only open restaurants unless include_closed is true. Hours are IST. max_price is per item, max_eta in minutes, min_rating for restaurant. Check cart total before preview."""
     with db() as c:
         p = profile(c)
     avoid = set(normalize(exclude_allergens or []))
     result = []
     for r in restaurants.values():
         if (
-            not r["is_open"]
+            (not include_closed and not is_open(r))
             or r["city"] != p.city
             or (city and city.title() != p.city)
             or cuisine.lower() not in r["cuisine"].lower()
@@ -470,8 +484,13 @@ def search_restaurants(
             ):
                 items.append(Dish(**d, eta_minutes=eta))
         if items:
-            result.append(Match(**r, dishes=sorted(items, key=lambda x: -x.rating)))
-    return Results(restaurants=sorted(result, key=lambda x: -x.rating))
+            result.append(
+                Match(
+                    **{**r, "is_open": is_open(r)},
+                    dishes=sorted(items, key=lambda x: -x.rating),
+                )
+            )
+    return Results(restaurants=sorted(result, key=lambda x: (not x.is_open, -x.rating)))
 
 
 @mcp.tool()
@@ -484,7 +503,7 @@ def get_menu(restaurant_id: str) -> Match:
         r and r["city"] == p.city, "Restaurant not available in your delivery city."
     )
     return Match(
-        **r,
+        **{**r, "is_open": is_open(r)},
         dishes=[
             Dish(**d, eta_minutes=d["prep_minutes"] + travel(r, p))
             for d in menus[restaurant_id]
@@ -503,7 +522,7 @@ def cart(c, items=None):
         require(d and 1 <= n <= 99, "Invalid dish or quantity")
         r = restaurants[d["restaurant_id"]]
         require(
-            r["is_open"] and r["city"] == p.city,
+            r["city"] == p.city,
             "Restaurant closed or outside your city",
         )
         require(safe(d, p), "Blocked by diet or allergen profile")
@@ -512,6 +531,7 @@ def cart(c, items=None):
                 **d,
                 quantity=n,
                 restaurant=r["name"],
+                is_open=is_open(r),
                 eta_minutes=d["prep_minutes"] + travel(r, p),
             )
         )
@@ -554,6 +574,11 @@ def add_to_cart(
                 del items[replace_id]
             items[dish_id] = quantity + (0 if mode == "set" else items.get(dish_id, 0))
         out = cart(c, items)
+        if mode != "clear" and not (mode == "set" and quantity == 0):
+            require(
+                all(i.is_open for i in out.items if i.id == dish_id),
+                "This restaurant is closed. Check its hours before ordering.",
+            )
         if items and not (mode == "set" and quantity == 0):
             enforce_preferences(c, out)
         require(
@@ -590,9 +615,26 @@ def enforce_preferences(c, data):
         )
 
 
-def snapshot(c, fulfillment: Fulfillment = "delivery"):
+def snapshot(
+    c, fulfillment: Fulfillment = "delivery", restaurant_id: str | None = None
+):
     p = profile(c)
-    data = cart(c)
+    items = json.loads(account(c)["cart"])
+    if restaurant_id:
+        items = {
+            k: n
+            for k, n in items.items()
+            if dishes[k]["restaurant_id"] == restaurant_id
+        }
+    data = cart(c, items)
+    require(
+        len({i.restaurant_id for i in data.items}) <= 1,
+        "Order from one restaurant at a time. Choose a restaurant_id.",
+    )
+    require(
+        all(i.is_open for i in data.items),
+        "This restaurant is closed. Check its hours before ordering.",
+    )
     require(data.items, "Your cart is empty.")
     enforce_preferences(c, data)
     address = f"{p.address}, {p.city}"
@@ -625,8 +667,10 @@ def issue(c, data, step):
 
 
 @mcp.tool()
-def preview_order(fulfillment: Fulfillment | None = None) -> Preview:
-    """Ask dine_in, takeaway or delivery first. Show total and destination. Wait for explicit yes before place_order. Valid for five minutes."""
+def preview_order(
+    fulfillment: Fulfillment | None = None, restaurant_id: str | None = None
+) -> Preview:
+    """For mixed carts select one restaurant_id per order. Ask dine_in, takeaway or delivery first. Show total and destination. Wait for explicit yes before place_order. Valid for five minutes."""
     with db() as c:
         require_checkout(c)
         if fulfillment is None:
@@ -636,7 +680,7 @@ def preview_order(fulfillment: Fulfillment | None = None) -> Preview:
             fulfillment = (
                 "delivery"  # Compatibility with the original test-token contract
             )
-        return issue(c, snapshot(c, fulfillment), 0)
+        return issue(c, snapshot(c, fulfillment, restaurant_id), 0)
 
 
 @mcp.tool()
@@ -650,7 +694,11 @@ def place_order(confirmation_id: str) -> Checkout:
         ).fetchone()
         require(row, "Missing, stale or expired preview. Preview again.")
         stored = json.loads(row["snapshot"])
-        data = snapshot(c, stored.get("fulfillment", "delivery"))
+        data = snapshot(
+            c,
+            stored.get("fulfillment", "delivery"),
+            stored["items"][0]["restaurant_id"],
+        )
         require(stored == data, "Cart changed. Preview again.")
         if not row["step"] and (data["total"] > 2000 or data["over_budget"]):
             return Checkout(
@@ -662,7 +710,21 @@ def place_order(confirmation_id: str) -> Checkout:
             "insert into orders values(?,?,?,?,0)",
             (oid, user.get(), time.time(), json.dumps(data)),
         )
-        c.execute("update users set cart='{}',state='{}' where id=?", (user.get(),))
+        remaining = json.loads(account(c)["cart"])
+        for line in data["items"]:
+            del remaining[line["id"]]
+        rules = json.loads(account(c)["state"])
+        keep = (
+            {k: rules[k] for k in ("cap", "avoid", "diet", "eta") if k in rules}
+            if remaining
+            else {}
+        )
+        if keep.get("cap") is not None:
+            keep["cap"] -= data["total"]
+        c.execute(
+            "update users set cart=?,state=? where id=?",
+            (json.dumps(remaining), json.dumps(keep), user.get()),
+        )
         c.execute("delete from previews where uid=?", (user.get(),))
         return Checkout(
             order=Order(**data, order_id=oid, status="PLACED"), message="Order placed"

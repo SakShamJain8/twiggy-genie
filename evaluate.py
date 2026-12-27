@@ -23,6 +23,8 @@ from backend import commerce as s
 from backend.main import app
 
 logging.disable(logging.INFO)
+# Reproducible fixture time when both catalogue schedules overlap.
+s.ist_minute = lambda: 19 * 60
 
 
 def run(c, x):

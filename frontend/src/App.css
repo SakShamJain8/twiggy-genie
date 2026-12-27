@@ -966,3 +966,69 @@ footer > .row {
     justify-self: end;
   }
 }
+.diet-switch {
+  display: flex;
+  gap: 5px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+}
+.diet-switch button {
+  border: 1px solid var(--line);
+  font-size: 13px;
+  padding: 7px 10px;
+  background: white;
+  border-radius: 20px;
+}
+.diet-switch button[aria-pressed="true"] {
+  background: #332822;
+  color: white;
+}
+.hours {
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.hours b {
+  border-radius: 7px;
+  padding: 3px 7px;
+}
+.hours .open {
+  background: #e8f6e9;
+  color: #246139;
+}
+.hours .closed {
+  background: #ffede5;
+  color: #9e3416;
+}
+.dish-search {
+  padding: 10px 12px;
+  border: 1px solid #dad2cb;
+  border-radius: 10px;
+  margin-top: 10px;
+  width: 100%;
+}
+.chat-detail {
+  font-weight: 650;
+  color: #83351a;
+  font-size: 15px;
+}
+.chat-qty {
+  margin: 6px 0;
+  font-size: 14px;
+}
+.chat-qty button {
+  background: #ffede5;
+  color: #b93611;
+  padding: 6px;
+}
+@media (max-width: 420px) {
+  .diet-switch button {
+    padding: 6px;
+    font-size: 12px;
+  }
+  .menu-view h2 {
+    font-size: 20px;
+  }
+  .menu-view > .row button {
+    font-size: 12px;
+  }
+}

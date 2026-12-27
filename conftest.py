@@ -17,6 +17,7 @@ def live_client(tmp_path_factory):
 def c(monkeypatch, tmp_path, live_client):
     monkeypatch.setenv("TWIGGY_DB", str(tmp_path / "test.db"))
     monkeypatch.setenv("GEMINI_API_KEY", "")
+    monkeypatch.setattr(s, "ist_minute", lambda: 19*60)
     s.init()
     monkeypatch.setenv("TWIGGY_ENABLE_EVAL", "1")
     token = live_client.post("/api/eval/token", json={}).json()["token"]

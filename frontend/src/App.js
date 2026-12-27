@@ -292,6 +292,17 @@ function AllergenPicker({ options, initialValues }) {
   );
 }
 
+function Hours({ place }) {
+  const [start, end] = place.open_hours.split("-");
+  return (
+    <small className="hours">
+      <b className={place.is_open ? "open" : "closed"}>
+        {place.is_open ? "Open" : "Closed"}
+      </b>{" "}
+      {start} &ndash; {end} IST {end < start ? "(next day)" : ""}
+    </small>
+  );
+}
 function RestaurantCard({ place, open }) {
   const times = place.dishes.map((d) => d.eta_minutes);
   const min = Math.min(...times);
@@ -304,14 +315,17 @@ function RestaurantCard({ place, open }) {
         <b aria-label={"Rating " + place.rating}>★ {place.rating}</b>
       </div>
       <h3>{place.name}</h3>
+      <Hours place={place} />
       <small>
         {place.cuisine} &middot; {place.dishes.length}{" "}
         {place.dishes.length === 1 ? "dish" : "dishes"}
       </small>
-      <div className="row">
-        <Clock3 size={16} /> {min}
-        {max !== min && "\u2013" + max} min delivery
-      </div>
+      {place.is_open && (
+        <div className="row">
+          <Clock3 size={16} /> {min}
+          {max !== min && "\u2013" + max} min delivery
+        </div>
+      )}
       <button className="browse-menu" onClick={open}>
         View menu <ArrowUpRight />
       </button>
@@ -329,20 +343,29 @@ function Menu({ directory, profile, cart, edit, busy, close, openProfile }) {
   useEffect(() => {
     let active = true;
     setFailed(false);
-    api("restaurants")
-      .then((data) => {
-        if (active) setRestaurants(data.restaurants);
-      })
-      .catch(() => {
-        if (active) setFailed(true);
-      });
+    const refresh = () =>
+      api("restaurants?include_closed=true")
+        .then((data) => {
+          if (active) {
+            setRestaurants(data.restaurants);
+            setFailed(false);
+          }
+        })
+        .catch(() => {
+          if (active) setFailed(true);
+        });
+    refresh();
+    const timer = setInterval(refresh, 30000);
     return () => {
       active = false;
+      clearInterval(timer);
     };
   }, [attempt]);
   const [selected, selectPlace] = useState("");
   const listing = directory && !selected;
-  const term = selected ? "" : query.trim().toLowerCase();
+  const [dishQuery, setDishQuery] = useState("");
+  const [diet, setDiet] = useState("All");
+  const term = (selected ? dishQuery : query).trim().toLowerCase();
   const places = (restaurants || []).filter(
     (r) => !cuisine || r.cuisine === cuisine,
   );
@@ -352,8 +375,18 @@ function Menu({ directory, profile, cart, edit, busy, close, openProfile }) {
     )
     .map((r) => ({
       ...r,
-      dishes: r.dishes.filter((d) =>
-        [r.name, r.cuisine, d.name].join(" ").toLowerCase().includes(term),
+      dishes: r.dishes.filter(
+        (d) =>
+          (diet === "All" ||
+            (diet === "Jain" && d.veg_type === "veg" && d.jain_friendly) ||
+            (diet === "Veg only" && d.veg_type === "veg") ||
+            (diet === "Non-veg only" && d.veg_type === "nonveg")) &&
+          (selected || restaurant
+            ? d.name
+            : [r.name, r.cuisine, d.name].join(" ")
+          )
+            .toLowerCase()
+            .includes(term),
       ),
     }))
     .filter((r) => r.dishes.length);
@@ -362,6 +395,8 @@ function Menu({ directory, profile, cart, edit, busy, close, openProfile }) {
   ].sort();
   function reset() {
     setQuery("");
+    setDishQuery("");
+    setDiet("All");
     setRestaurant("");
     setCuisine("");
   }
@@ -382,6 +417,26 @@ function Menu({ directory, profile, cart, edit, busy, close, openProfile }) {
           ? " · Excluding " + profile.allergens.join(", ").replaceAll("_", " ")
           : ""}
       </button>
+      <div className="diet-switch" role="group" aria-label="Filter dishes">
+        {["All", "Veg only", "Jain", "Non-veg only"].map((x) => (
+          <button key={x} aria-pressed={x === diet} onClick={() => setDiet(x)}>
+            {x}
+          </button>
+        ))}
+      </div>
+      {selected && (
+        <input
+          type="search"
+          className="dish-search"
+          aria-label="Search dishes in this restaurant"
+          placeholder={
+            "Search dishes at " +
+            restaurants?.find((r) => r.id === selected)?.name
+          }
+          value={dishQuery}
+          onChange={(e) => setDishQuery(e.target.value)}
+        />
+      )}
       {!selected && (
         <div
           className={
@@ -419,7 +474,10 @@ function Menu({ directory, profile, cart, edit, busy, close, openProfile }) {
             <select
               aria-label="Restaurant"
               value={restaurant}
-              onChange={(e) => setRestaurant(e.target.value)}
+              onChange={(e) => {
+                setRestaurant(e.target.value);
+                setQuery("");
+              }}
             >
               <option value="">All restaurants</option>
               {places.map((r) => (
@@ -442,12 +500,11 @@ function Menu({ directory, profile, cart, edit, busy, close, openProfile }) {
         <>
           <div className="menu-count row" aria-live="polite">
             {matches.reduce((n, r) => n + r.dishes.length, 0)} dishes ·{" "}
-            {matches.length} open{" "}
+            {matches.length}{" "}
             {matches.length === 1 ? "restaurant" : "restaurants"}
             <span className="grow" />
-            {!selected && (query || restaurant || cuisine) && (
-              <button onClick={reset}>Clear filters</button>
-            )}
+            {((selected ? dishQuery : query || restaurant || cuisine) ||
+              diet !== "All") && <button onClick={reset}>Clear filters</button>}
           </div>
           <div
             className={listing ? "menu-results place-grid" : "menu-results"}
@@ -461,7 +518,10 @@ function Menu({ directory, profile, cart, edit, busy, close, openProfile }) {
                 <RestaurantCard
                   key={r.id}
                   place={r}
-                  open={() => selectPlace(r.id)}
+                  open={() => {
+                    setDishQuery("");
+                    selectPlace(r.id);
+                  }}
                 />
               ) : (
                 <div className="menu-group" key={r.id}>
@@ -471,6 +531,7 @@ function Menu({ directory, profile, cart, edit, busy, close, openProfile }) {
                     <b>★ {r.rating}</b>
                   </div>
                   <small>{r.cuisine}</small>
+                  <Hours place={r} />
                   {r.dishes.map((d) => {
                     const qty =
                       cart.items.find((i) => i.id === d.id)?.quantity || 0;
@@ -509,11 +570,11 @@ function Menu({ directory, profile, cart, edit, busy, close, openProfile }) {
                             </>
                           )}
                           <button
-                            disabled={busy || qty >= 99}
+                            disabled={busy || !r.is_open || qty >= 99}
                             aria-label={"Add " + d.name}
                             onClick={() => edit(d, qty + 1)}
                           >
-                            {!qty && "Add"}
+                            {!qty && (r.is_open ? "Add" : "Closed")}
                             <Plus />
                           </button>
                         </div>
@@ -671,7 +732,7 @@ export default function App() {
       return e.message;
     }
   }
-  async function send(text) {
+  async function send(text, displayText) {
     if (busy || !ready || !text.trim()) return;
     if (
       (!p.email || p.needs_contact) &&
@@ -689,12 +750,19 @@ export default function App() {
     E("");
     D("");
     let cancelId;
-    let m = { text, reply: "", tools: [] };
+    let m = { text: displayText || text, reply: "", tools: [] };
     M((a) => [...a, m]);
     try {
       await lines("chat", { text, receipt: msgs.at(-1)?.receipt }, (line) => {
         const v = JSON.parse(line);
         if (v.tool) m.tools = [...m.tools, v];
+        if (v.restaurants) m.places = v.restaurants;
+        if (v.lines)
+          m.lines = v.lines.map(({ id, name, quantity }) => ({
+            id,
+            name,
+            quantity,
+          }));
         if (v.delta) m.reply += v.delta;
         if (v.kind) {
           m.kind = v.kind;
@@ -1142,7 +1210,78 @@ export default function App() {
                           Complete profile
                         </button>
                       )}
-                      <div className="reply">{m.reply || "Checking…"}</div>
+                      <div className="reply">
+                        {m.reply
+                          ? m.reply.split("\n").map((line, index) => (
+                              <div
+                                key={index}
+                                className={
+                                  /^(Restaurant|Price|Quantity):/.test(line)
+                                    ? "chat-detail"
+                                    : ""
+                                }
+                              >
+                                {line}
+                              </div>
+                            ))
+                          : "Checking..."}
+                      </div>
+                      {n === msgs.length - 1 &&
+                        m.kind === "restaurant" &&
+                        m.places?.map((place) => (
+                          <button
+                            className="browse-menu"
+                            key={place.id}
+                            disabled={busy || !place.open}
+                            onClick={() =>
+                              send("checkout " + place.id, place.name)
+                            }
+                          >
+                            {place.name}
+                            {place.open ? "" : " (closed)"}
+                          </button>
+                        ))}
+                      {n === msgs.length - 1 &&
+                        [
+                          "contact",
+                          "fulfillment",
+                          "preview",
+                          "restaurant",
+                          "second",
+                          "login",
+                        ].includes(m.kind) &&
+                        m.lines?.map((item) => (
+                          <div className="row chat-qty" key={item.id}>
+                            <span className="grow">{item.name}</span>
+                            {[-1, 1].map((step) => (
+                              <button
+                                key={step}
+                                disabled={
+                                  busy ||
+                                  item.quantity + step < 1 ||
+                                  item.quantity + step > 99
+                                }
+                                aria-label={
+                                  (step < 0 ? "Decrease " : "Increase ") +
+                                  item.name
+                                }
+                                onClick={() =>
+                                  send(
+                                    "quantity " +
+                                      item.id +
+                                      " " +
+                                      (item.quantity + step),
+                                    item.name +
+                                      " \u00d7 " +
+                                      (item.quantity + step),
+                                  )
+                                }
+                              >
+                                {step < 0 ? <Minus /> : <Plus />}
+                              </button>
+                            ))}
+                          </div>
+                        ))}
                       {n === msgs.length - 1 &&
                         p.email &&
                         m.kind === "fulfillment" && (
@@ -1324,7 +1463,8 @@ export default function App() {
                 <div className="item" key={i.id}>
                   <b>{i.name}</b>
                   <small>
-                    {i.restaurant} · Spice {i.spice_level}/5
+                    {i.restaurant}
+                    {!i.is_open && " (closed)"} · Spice {i.spice_level}/5
                   </small>
                   <small>
                     Allergens · {i.allergens.join(", ") || "None listed"}
@@ -1338,7 +1478,7 @@ export default function App() {
                     </button>
                     {i.quantity}
                     <button
-                      disabled={busy}
+                      disabled={busy || !i.is_open}
                       onClick={() => edit(i, i.quantity + 1)}
                     >
                       <Plus />
@@ -1357,6 +1497,9 @@ export default function App() {
                 : "Primary"} · {p.city}
               <ChevronDown size={14} />
             </button>
+            {new Set(cart.items.map((i) => i.restaurant_id)).size > 1 && (
+              <small>Each restaurant requires a separate order.</small>
+            )}
             <div className="row">
               Subtotal
               <span className="grow" />₹{cart.total}

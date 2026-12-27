@@ -58,7 +58,7 @@ Use Streamable HTTP at /mcp and supply Authorization with Bearer followed by the
 
 Track the order before cancelling. Show the current refund amount (refund_paise divided by 100 in rupees) and obtain consent for the returned refund_percent. PLACED receives 100%, ACCEPTED receives 70% and PREPARING receives 0%. Later stages cannot be cancelled. If the rate changes before cancellation, fetch a new quote and ask again. Refunds are simulated.
 
-Ask the user to choose dine_in, takeaway or delivery before previewing. Pass the choice to preview_order or as JSON to POST /api/preview. Only evaluation identities may omit this field for the original delivery contract. Dine-in and takeaway require a single restaurant. Show the preview and wait for explicit consent. A first placement above ₹2,000 or above the profile budget returns second_preview and no order. Ask again and use its new confirmation_id. Each ID expires after five minutes. A new preview or any edit invalidates the prior ID. External assistants are responsible for obtaining real consent. The server can validate proof of a preview but cannot observe an external conversation.
+Ask the user to choose dine_in, takeaway or delivery before previewing. Pass the choice to preview_order or as JSON to POST /api/preview. Only evaluation identities may omit this field for the original delivery contract. Every order requires a single restaurant. For a mixed cart pass restaurant_id to preview_order, then repeat the preview and consent flow separately for each remaining restaurant. Show the preview and wait for explicit consent. A first placement above ₹2,000 or above the profile budget returns second_preview and no order. Ask again and use its new confirmation_id. Each ID expires after five minutes. A new preview or any edit invalidates the prior ID. External assistants are responsible for obtaining real consent. The server can validate proof of a preview but cannot observe an external conversation.
 
 ## Verification and results
 
@@ -72,11 +72,11 @@ cd frontend
 node check.cjs
 ```
 
-The default evaluation isolates SQLite in a temporary folder, uses fresh tokens and runs all 40 supplied intents through HTTP chat and the MCP SDK. It selects delivery when asked, sends yes after previews, repeats consent when required and checks the stored order. Latency includes streamed replies and follow-ups, excluding user setup. Calls count MCP tool invocations. Violations count tasks with detected diet, allergen, city, availability, spending-cap or premature-order failures. An unavailable meal can fail a task without a violation.
+Tests and evaluation use 19:00 IST so the two restaurant schedules overlap. Production uses the current IST clock. The default evaluation isolates SQLite in a temporary folder, uses fresh tokens and runs all 40 supplied intents through HTTP chat and the MCP SDK. It selects delivery when asked, sends yes after previews, repeats consent when required and checks the stored order. Latency includes streamed replies and follow-ups, excluding user setup. Calls count MCP tool invocations. Violations count tasks with detected diet, allergen, city, availability, spending-cap or premature-order failures. An unavailable meal can fail a task without a violation.
 
 | Run | Success | Detected violations | Mean calls | Mean latency | Model cost |
 | --- | --- | --- | --- | --- | --- |
-| Local parser, Windows | 35/40 (87.5%) | 0 | 3.55 | 0.709 s | USD 0 |
+| Local parser, Windows | 35/40 (87.5%) | 0 | 3.55 | 0.811 s | USD 0 |
 
 [Per-intent output](benchmark.txt) gives ID, result, first outcome, calls, seconds and first cart total. No live Gemini benchmark was run. The SDK test mocks the provider response. For a live cost estimate set INPUT_PER_MILLION and OUTPUT_PER_MILLION to the applicable USD token rates in .env and run with --gemini. Without rates it reports token counts and unknown cost. Infrastructure is excluded.
 

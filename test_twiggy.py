@@ -681,3 +681,62 @@ def test_cancel_refund(c, elapsed, rate):
     assert result["refund_paise"] == rate * result["total"]
     assert c.get(path).json() == result
     assert c.post(path + "/cancel").status_code == 400
+
+
+def test_separate_restaurant_confirmation(c):
+    assert add(c).is_success and add(c, "D0151").is_success
+    assert c.post("/api/preview", json={"fulfillment": "delivery"}).status_code == 400
+    assert turn(c, "preview")[-1]["kind"] == "restaurant"
+    assert turn(c, "checkout R007")[-1]["kind"] == "fulfillment"
+    events = turn(c, "delivery")
+    assert events[-1]["kind"] == "preview"
+    response = c.post(
+        "/api/chat", json={"text": "yes", "receipt": events[-1]["receipt"]}
+    )
+    assert '"placed"' in response.text
+    assert [i["id"] for i in c.get("/api/cart").json()["items"]] == ["D0001"]
+    assert [i["id"] for i in c.get("/api/orders").json()[0]["items"]] == ["D0151"]
+
+
+def test_hours_and_stale_preview(c, monkeypatch):
+    now = [600]
+    monkeypatch.setattr(s, "ist_minute", lambda: now[0])
+    assert add(c).is_success
+    proof = preview(c)
+    now[0] = 1380
+    assert place(c, proof).status_code == 400
+    assert add(c).status_code == 400
+    assert not c.get("/api/cart").json()["items"][0]["is_open"]
+    assert not c.get("/api/menu/R001").json()["is_open"]
+    assert not c.get("/api/restaurants").json()["restaurants"]
+    assert c.get("/api/restaurants?include_closed=true").json()["restaurants"]
+    assert c.post(
+        "/api/cart", json={"dish_id": "D0001", "quantity": 0, "mode": "set"}
+    ).is_success
+    monkeypatch.setitem(s.restaurants["R001"], "open_hours", "18:00-02:00")
+    for minute, expected in [
+        (1079, False),
+        (1080, True),
+        (0, True),
+        (119, True),
+        (120, False),
+    ]:
+        now[0] = minute
+        assert s.is_open(s.restaurants["R001"]) is expected
+
+
+def test_search_and_line_edits(c):
+    for term in ("mysor", "show me sambar", "search masal"):
+        events = turn(c, term)
+        assert events[-1]["kind"] == "options"
+    assert "not available" in turn_text(c, "order dragonfruit pizza")
+    assert not c.get("/api/cart").json()["items"]
+    assert add(c).is_success
+    assert turn(c, "quantity D0001 2")[-1]["kind"] == "fulfillment"
+    assert c.get("/api/cart").json()["items"][0]["quantity"] == 2
+    assert turn(c, "change dosa to 3")[-1]["kind"] == "fulfillment"
+    assert c.get("/api/cart").json()["items"][0]["quantity"] == 3
+
+
+def turn_text(c, text):
+    return "".join(e.get("delta", "") for e in turn(c, text))
