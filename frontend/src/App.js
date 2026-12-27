@@ -7,6 +7,7 @@ import {
   Sparkles,
   ArrowUp,
   Mic,
+  MicOff,
   Volume2,
   VolumeX,
   Plus,
@@ -141,6 +142,102 @@ function Bag() {
     </svg>
   );
 }
+function AddressFields({ address, prefix = "", cities }) {
+  const field = (key, label, example, maxLength) => (
+    <label>
+      {label}
+      <input
+        name={prefix + key}
+        maxLength={maxLength}
+        placeholder={example}
+        defaultValue={
+          address[key] ||
+          (key === "building" &&
+          !address.street &&
+          !address.area &&
+          address.address !== "City centre"
+            ? address.address
+            : "") ||
+          ""
+        }
+      />
+    </label>
+  );
+  return (
+    <div className="address-fields">
+      <div className="address-row">
+        {field("building", "Building no.", "e.g. 42B", 60)}
+        {field("floor", "Floor", "e.g. 3", 24)}
+      </div>
+      {field("street", "Street", "e.g. 12th Main Road", 72)}
+      {field("area", "Area", "e.g. Indiranagar", 60)}
+      <label>
+        City
+        <select name={prefix + "city"} defaultValue={address.city}>
+          {cities.map((city) => (
+            <option key={city}>{city}</option>
+          ))}
+        </select>
+      </label>
+    </div>
+  );
+}
+
+function Addresses({ profile, cities }) {
+  const [second, setSecond] = useState(Boolean(profile.secondary_address));
+  const [active, setActive] = useState(profile.active_address || "primary");
+  return (
+    <>
+      <fieldset>
+        <legend>Primary address</legend>
+        <AddressFields
+          address={profile.primary_address || profile}
+          cities={cities}
+        />
+      </fieldset>
+      {second ? (
+        <fieldset>
+          <legend>Secondary address</legend>
+          <AddressFields
+            address={profile.secondary_address || { city: profile.city }}
+            cities={cities}
+            prefix="secondary_"
+          />
+          <button
+            type="button"
+            className="address-action"
+            onClick={() => {
+              setSecond(false);
+              setActive("primary");
+            }}
+          >
+            Remove secondary address
+          </button>
+        </fieldset>
+      ) : (
+        <button
+          type="button"
+          className="address-action"
+          onClick={() => setSecond(true)}
+        >
+          <Plus /> Add secondary address
+        </button>
+      )}
+      <label>
+        Deliver to
+        <select
+          name="active_address"
+          value={active}
+          onChange={(e) => setActive(e.target.value)}
+        >
+          <option value="primary">Primary address</option>
+          {second && <option value="secondary">Secondary address</option>}
+        </select>
+      </label>
+    </>
+  );
+}
+
 function AllergenPicker({ options, initialValues }) {
   const [selected, setSelected] = useState(initialValues);
   const remaining = options.filter((value) => !selected.includes(value));
@@ -412,6 +509,30 @@ export default function App() {
         messages: msgs.slice(-40),
       });
   }, [msgs, busy, ready]);
+  const readReplies = useRef(false);
+  const [mic, setMic] = useState("off");
+  const recognition = useRef(null);
+  const abortMic = useCallback(() => {
+    const current = recognition.current;
+    recognition.current = null;
+    if (current) current.abort();
+    setMic("off");
+  }, []);
+  useEffect(() => {
+    if (modal || menu || busy) abortMic();
+  }, [modal, menu, busy, abortMic]);
+  useEffect(() => {
+    const hide = () => {
+      if (document.hidden) abortMic();
+    };
+    document.addEventListener("visibilitychange", hide);
+    return () => {
+      document.removeEventListener("visibilitychange", hide);
+      const current = recognition.current;
+      recognition.current = null;
+      current?.abort();
+    };
+  }, [abortMic]);
   const end = useRef(),
     field = useRef();
   const load = useCallback(async () => {
@@ -425,7 +546,7 @@ export default function App() {
   }, []);
   const guest = useCallback(async () => {
     M([]);
-    sessionStorage.twiggy = (await api("eval/token", initial)).token;
+    sessionStorage.twiggy = (await api("guest", initial)).token;
     await load();
   }, [load]);
   useEffect(() => {
@@ -470,6 +591,16 @@ export default function App() {
   }, [oid]);
   async function send(text) {
     if (busy || !ready || !text.trim()) return;
+    if (
+      !p.email &&
+      /^(yes|haan|han|हाँ|checkout|preview|preview order)[.! ]*$/i.test(
+        text.trim(),
+      )
+    ) {
+      E("");
+      D("login");
+      return;
+    }
     setMenu(false);
     I("");
     B(true);
@@ -495,8 +626,7 @@ export default function App() {
         }
         M((a) => [...a.slice(0, -1), { ...m }]);
       });
-      if (voice && window.speechSynthesis)
-        window.speechSynthesis.speak(new SpeechSynthesisUtterance(m.reply));
+      if (readReplies.current) speak(m.reply);
     } catch {
       m.reply =
         "I lost the connection. Please check your cart and recent orders before retrying.";
@@ -513,14 +643,193 @@ export default function App() {
     }
   }
   function listen() {
+    const current = recognition.current;
+    if (current) {
+      if (mic === "starting") return abortMic();
+      if (mic === "on") {
+        setMic("stopping");
+        try {
+          current.stop();
+        } catch {
+          abortMic();
+        }
+      }
+      return;
+    }
     const Speech = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!Speech)
       return E("Voice input needs a browser with speech recognition.");
-    const r = new Speech();
-    r.lang = "en-IN";
-    r.onresult = (e) => I(e.results[0][0].transcript);
-    r.onerror = () => E("Could not hear you. Check microphone access.");
-    r.start();
+    E("");
+    stopSpeech();
+    const draft = input.trim();
+    try {
+      const r = new Speech();
+      recognition.current = r;
+      setMic("starting");
+      r.lang = "en-IN";
+      r.interimResults = true;
+      const active = () => recognition.current === r;
+      const finish = () => {
+        if (active()) {
+          recognition.current = null;
+          setMic("off");
+        }
+      };
+      r.onstart = r.onaudiostart = () => {
+        if (active()) setMic("on");
+      };
+      r.onaudioend = () => {
+        if (active()) setMic("finishing");
+      };
+      r.onresult = (e) => {
+        if (!active()) return;
+        const words = Array.from(e.results, (result) => result[0].transcript)
+          .join(" ")
+          .trim();
+        I([draft, words].filter(Boolean).join(" "));
+      };
+      r.onerror = (e) => {
+        if (!active()) return;
+        finish();
+        if (e.error !== "aborted")
+          E(
+            e.error === "not-allowed"
+              ? "Allow microphone access in your browser to use voice input."
+              : "I couldn’t hear you. Please try again or type your message.",
+          );
+      };
+      r.onend = finish;
+      r.start();
+    } catch {
+      recognition.current = null;
+      setMic("off");
+      E("Couldn’t start the microphone. Check your browser permissions.");
+    }
+  }
+  const audio = useRef(null);
+  const playback = useRef(null);
+  const [speaking, setSpeaking] = useState(false);
+  const stopSpeech = useCallback(() => {
+    const previous = playback.current;
+    playback.current = null;
+    previous?.abort();
+    window.speechSynthesis?.cancel();
+    setSpeaking(false);
+  }, []);
+  useEffect(
+    () => () => {
+      stopSpeech();
+      audio.current?.close();
+    },
+    [stopSpeech],
+  );
+  async function speak(text) {
+    stopSpeech();
+    const job = new AbortController();
+    playback.current = job;
+    const active = () => playback.current === job;
+    const finish = () => {
+      if (active()) {
+        playback.current = null;
+        setSpeaking(false);
+      }
+    };
+    const failed = () => {
+      if (!active()) return;
+      finish();
+      readReplies.current = false;
+      V(false);
+      E(
+        "Audio couldn’t start. Check that the tab is unmuted and try Read aloud again.",
+      );
+    };
+    const words = text.slice(0, 1200);
+    const Audio = window.AudioContext || window.webkitAudioContext;
+    if (Audio) {
+      try {
+        // Resume on the user's tap before waiting for any network work.
+        const ctx = (audio.current ||= new Audio());
+        if (ctx.state !== "running") await ctx.resume();
+        if (!active()) return;
+        const response = await request(
+          "speech",
+          { text: words },
+          "POST",
+          job.signal,
+        );
+        if (!response.ok) throw new Error();
+        const buffer = await ctx.decodeAudioData(await response.arrayBuffer());
+        if (!active()) return;
+        if (!buffer.length || ctx.state !== "running") throw new Error();
+        const source = ctx.createBufferSource();
+        source.buffer = buffer;
+        source.connect(ctx.destination);
+        source.onended = () => {
+          source.disconnect();
+          finish();
+        };
+        job.signal.addEventListener("abort", () => source.stop(), {
+          once: true,
+        });
+        source.start();
+        setSpeaking(true);
+        return;
+      } catch {
+        if (!active()) return;
+      }
+    }
+    try {
+      const synth = window.speechSynthesis;
+      if (!synth || !window.SpeechSynthesisUtterance) return failed();
+      const line = new window.SpeechSynthesisUtterance(words);
+      line.lang = "en-IN";
+      const voices = synth.getVoices?.() || [];
+      const local =
+        voices.find((v) => v.localService && v.lang === "en-IN") ||
+        voices.find((v) => v.localService && v.lang.startsWith("en"));
+      if (local) {
+        line.voice = local;
+        line.lang = local.lang;
+      }
+      const timeout = setTimeout(() => {
+        if (active()) {
+          failed();
+          synth.cancel();
+        }
+      }, 5000);
+      job.signal.addEventListener("abort", () => clearTimeout(timeout), {
+        once: true,
+      });
+      line.onstart = () => {
+        clearTimeout(timeout);
+        if (active()) setSpeaking(true);
+      };
+      line.onend = () => {
+        clearTimeout(timeout);
+        finish();
+      };
+      line.onerror = () => {
+        clearTimeout(timeout);
+        failed();
+      };
+      if (synth.paused) synth.resume();
+      synth.speak(line);
+    } catch {
+      failed();
+    }
+  }
+  function toggleVoice() {
+    E("");
+    readReplies.current = !readReplies.current;
+    V(readReplies.current);
+    if (!readReplies.current) {
+      stopSpeech();
+      return;
+    }
+    abortMic();
+    speak(
+      msgs.at(-1)?.reply || "Read aloud is on. I’ll read my replies to you.",
+    );
   }
   async function edit(i, n) {
     if (busy) return;
@@ -539,27 +848,46 @@ export default function App() {
     e.preventDefault();
     const f = new FormData(e.target),
       data = Object.fromEntries(f);
+    let notice = "";
     try {
       if (modal === "profile") {
+        const address = (prefix = "") =>
+          Object.fromEntries(
+            ["building", "floor", "street", "area", "city"].map((key) => [
+              key,
+              f.get(prefix + key).trim(),
+            ]),
+          );
         await api(
           "profile",
           {
-            ...data,
+            phone: data.phone,
+            diet: data.diet,
+            budget: data.budget,
+            primary_address: address(),
+            secondary_address: f.has("secondary_city")
+              ? address("secondary_")
+              : null,
+            active_address: data.active_address,
             allergens: f.getAll("allergens"),
           },
           "PUT",
         );
       } else {
-        sessionStorage.twiggy = (
-          await api(modal, { ...data, profile: p })
-        ).token;
+        const auth = await api(
+          modal,
+          modal === "signup" ? { ...data, profile: p } : data,
+        );
+        sessionStorage.twiggy = auth.token;
+        notice = auth.notice || "";
+        setMenu(false);
       }
       await load();
       if (modal === "profile")
         M((a) => a.map((m) => ({ ...m, kind: "", receipt: null })));
       else M([]);
       D("");
-      E("");
+      E(notice);
     } catch (e) {
       E(e.message);
     }
@@ -599,6 +927,8 @@ export default function App() {
           disabled={busy}
           onClick={async () => {
             try {
+              abortMic();
+              stopSpeech();
               await api("chat/reset", {});
               setMenu(false);
               M([]);
@@ -613,6 +943,11 @@ export default function App() {
         <button
           title="Orders"
           onClick={async () => {
+            if (!p.email) {
+              E("");
+              D("login");
+              return;
+            }
             H(await api("orders"));
             D("orders");
           }}
@@ -625,11 +960,11 @@ export default function App() {
           onClick={() => D(p.email ? "profile" : "login")}
         >
           <UserRound size={18} />
-          {p.email ? p.email.split("@")[0] : "Log in"}
+          <span>{p.email ? p.email.split("@")[0] : "Log in"}</span>
         </button>
         <button className="mobile" onClick={() => D("cart")}>
           <ShoppingBag />
-          {count}
+          Cart{count > 0 && <span className="cart-badge">{count}</span>}
         </button>
       </header>
       <main>
@@ -686,7 +1021,8 @@ export default function App() {
                       {!!m.tools.length && (
                         <details>
                           <summary>
-                            <Terminal size={14} /> {m.tools.length} tool calls
+                            <Terminal size={14} /> {m.tools.length}{" "}
+                            {m.tools.length === 1 ? "tool call" : "tool calls"}
                           </summary>
                           {m.tools.map((v, k) => (
                             <div key={k}>
@@ -701,6 +1037,41 @@ export default function App() {
                       )}
                       <div className="reply">{m.reply || "Checking…"}</div>
                       {n === msgs.length - 1 &&
+                        p.email &&
+                        m.kind === "fulfillment" && (
+                          <label className="fulfillment">
+                            Order type
+                            <select
+                              aria-label="Order type"
+                              defaultValue=""
+                              disabled={busy}
+                              onChange={(e) => send(e.target.value)}
+                            >
+                              <option value="" disabled>
+                                Choose an order type
+                              </option>
+                              <option value="Dine in">Dine in</option>
+                              <option value="Takeaway">Takeaway</option>
+                              <option value="Delivery">Delivered</option>
+                            </select>
+                          </label>
+                        )}
+                      {n === msgs.length - 1 &&
+                        !p.email &&
+                        ["login", "preview", "second"].includes(m.kind) && (
+                          <button
+                            className="primary"
+                            disabled={busy}
+                            onClick={() => {
+                              E("");
+                              D("login");
+                            }}
+                          >
+                            Log in to order
+                          </button>
+                        )}
+                      {n === msgs.length - 1 &&
+                        p.email &&
                         ["preview", "second"].includes(m.kind) && (
                           <div className="row">
                             <button
@@ -720,8 +1091,9 @@ export default function App() {
                 )}
                 {order && (
                   <div className="status">
-                    <Clock3 size={16} /> Latest order · ₹{order.total} ·{" "}
-                    {order.status.replaceAll("_", " ")}
+                    <Clock3 size={16} /> Latest order ·{" "}
+                    {(order.fulfillment || "delivery").replaceAll("_", " ")} · ₹
+                    {order.total} · {order.status.replaceAll("_", " ")}
                   </div>
                 )}
                 <div ref={end} />
@@ -731,30 +1103,69 @@ export default function App() {
                 <div className="row">
                   {settings}
                   <span className="grow" />
-                  <button title="Read replies aloud" onClick={() => V(!voice)}>
-                    {voice ? <Volume2 /> : <VolumeX />}
+                  <button
+                    className="read-replies"
+                    title="Read Genie’s replies aloud"
+                    aria-pressed={voice}
+                    onClick={toggleVoice}
+                  >
+                    {voice ? <Volume2 /> : <VolumeX />}{" "}
+                    {speaking
+                      ? "Speaking…"
+                      : voice
+                        ? "Read aloud on"
+                        : "Read aloud"}
                   </button>
                 </div>
                 <form
                   className="composer"
                   onSubmit={(e) => {
                     e.preventDefault();
-                    send(input);
+                    if (mic === "off") send(input);
                   }}
                 >
                   <input
                     ref={field}
                     value={input}
                     onChange={(e) => I(e.target.value)}
-                    placeholder="Ask Genie for a dish, cuisine or budget…"
+                    readOnly={mic !== "off"}
+                    placeholder={
+                      mic === "on"
+                        ? "Listening…"
+                        : "Ask Genie for a dish, cuisine or budget…"
+                    }
                     aria-label="Message Genie"
                   />
-                  <button type="button" title="Voice input" onClick={listen}>
-                    <Mic />
+                  <button
+                    type="button"
+                    className="mic-toggle"
+                    disabled={busy || mic === "stopping" || mic === "finishing"}
+                    aria-pressed={mic === "on" || mic === "stopping"}
+                    title={
+                      mic === "starting"
+                        ? "Cancel microphone request"
+                        : mic === "on"
+                          ? "Stop listening"
+                          : "Start voice input"
+                    }
+                    onClick={listen}
+                  >
+                    {mic === "on" || mic === "stopping" ? <Mic /> : <MicOff />}
+                    <span aria-live="polite">
+                      {
+                        {
+                          off: "Mic off",
+                          starting: "Starting…",
+                          on: "Mic on",
+                          stopping: "Stopping…",
+                          finishing: "Mic off",
+                        }[mic]
+                      }
+                    </span>
                   </button>
                   <button
                     className="primary"
-                    disabled={busy || !ready}
+                    disabled={busy || !ready || mic !== "off"}
                     title="Send"
                   >
                     <ArrowUp size={23} />
@@ -832,6 +1243,13 @@ export default function App() {
             </div>
           )}
           <div className="total">
+            <button className="cart-address" onClick={() => D("profile")}>
+              <MapPin size={16} />
+              {p.active_address === "secondary"
+                ? "Secondary"
+                : "Primary"} · {p.city}
+              <ChevronDown size={14} />
+            </button>
             <div className="row">
               Subtotal
               <span className="grow" />₹{cart.total}
@@ -844,7 +1262,7 @@ export default function App() {
               disabled={!count || busy}
               onClick={() => send("preview")}
             >
-              Review order <ArrowUpRight />
+              {p.email ? "Review order" : "Log in to order"} <ArrowUpRight />
             </button>
           </div>
         </aside>
@@ -879,8 +1297,10 @@ export default function App() {
                   <div className="item" key={o.order_id}>
                     {o.items.map((i) => i.quantity + " × " + i.name).join(", ")}
                     <small>
-                      ₹{o.total} · {o.status}
+                      ₹{o.total} · {o.fulfillment.replaceAll("_", " ")} ·{" "}
+                      {o.status}
                     </small>
+                    <small>{o.address}</small>
                     {["PLACED", "ACCEPTED"].includes(o.status) && (
                       <button
                         onClick={async () => {
@@ -906,60 +1326,18 @@ export default function App() {
               <form key={modal} onSubmit={save}>
                 {modal === "profile" ? (
                   <>
-                    <div className="address-row">
-                      <label>
-                        Building no.
-                        <input
-                          name="building"
-                          maxLength={60}
-                          placeholder="e.g. 42B"
-                          autoComplete="address-line1"
-                          defaultValue={
-                            p.building ||
-                            (!p.street && !p.area && p.address !== "City centre"
-                              ? p.address
-                              : "")
-                          }
-                        />
-                      </label>
-                      <label>
-                        Floor
-                        <input
-                          name="floor"
-                          maxLength={24}
-                          placeholder="e.g. 3"
-                          defaultValue={p.floor || ""}
-                        />
-                      </label>
-                    </div>
                     <label>
-                      Street
+                      Phone number (optional)
                       <input
-                        name="street"
-                        maxLength={72}
-                        placeholder="e.g. 12th Main Road"
-                        autoComplete="address-line2"
-                        defaultValue={p.street || ""}
+                        type="tel"
+                        autoComplete="tel"
+                        name="phone"
+                        defaultValue={p.phone || ""}
+                        maxLength="24"
+                        placeholder="+91 98765 43210"
                       />
                     </label>
-                    <label>
-                      Area
-                      <input
-                        name="area"
-                        maxLength={60}
-                        placeholder="e.g. Indiranagar"
-                        autoComplete="address-line3"
-                        defaultValue={p.area || ""}
-                      />
-                    </label>
-                    <label>
-                      City
-                      <select name="city" defaultValue={p.city}>
-                        {opts.cities.map((c) => (
-                          <option key={c}>{c}</option>
-                        ))}
-                      </select>
-                    </label>
+                    <Addresses profile={p} cities={opts.cities} />
                     <label>
                       Diet
                       <select name="diet" defaultValue={p.diet}>
@@ -1001,15 +1379,35 @@ export default function App() {
                       type="password"
                       name="password"
                       minLength="8"
-                      placeholder="Password · 8+ characters"
+                      maxLength="128"
+                      autoComplete={
+                        modal === "signup" ? "new-password" : "current-password"
+                      }
+                      aria-label="Password"
+                      pattern={
+                        modal === "signup"
+                          ? String.raw`(?=.*[a-z])(?=.*[A-Z])(?=.*[0-9])(?=.*[\p{P}\p{S}]).{8,128}`
+                          : undefined
+                      }
+                      aria-describedby={
+                        modal === "signup" ? "password-help" : undefined
+                      }
+                      placeholder="Password"
                     />
                     {modal === "signup" && (
-                      <small>
-                        Uses your current preferences. Guest orders and cart
-                        stay separate.
+                      <small id="password-help">
+                        Use 8–128 characters with at least one uppercase letter,
+                        one lowercase letter, a number and a special character
+                        (like ! or @).
                       </small>
                     )}
                   </>
+                )}
+                {modal === "login" && count > 0 && (
+                  <small>
+                    Log in to review your cart. You’ll confirm before the order
+                    is placed.
+                  </small>
                 )}
                 <button className="primary">
                   {
@@ -1024,13 +1422,21 @@ export default function App() {
             )}
             {err && <p role="alert">{err}</p>}
             {["signup", "login"].includes(modal) && (
-              <button onClick={() => D(modal === "login" ? "signup" : "login")}>
+              <button
+                onClick={() => {
+                  E("");
+                  D(modal === "login" ? "signup" : "login");
+                }}
+              >
                 {modal === "login" ? "Create an account" : "Back to login"}
               </button>
             )}
             {modal === "profile" && p.email && (
               <button
                 onClick={async () => {
+                  stopSpeech();
+                  readReplies.current = false;
+                  V(false);
                   await api("logout", {});
                   await guest();
                   M([]);

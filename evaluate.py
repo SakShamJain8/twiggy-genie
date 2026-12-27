@@ -49,6 +49,8 @@ def run(c, x):
 
     start = time.perf_counter()
     kind = say(x["text"])
+    if kind == "fulfillment":
+        kind = say("delivery")
     cart = c.get("/api/cart").json()
     lines = cart["items"]
     unsafe = any(

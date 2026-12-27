@@ -86,6 +86,11 @@ def normalize(items):
             "treenut": "tree_nut",
             "almond": "tree_nut",
             "cashew": "tree_nut",
+            "pistachio": "tree_nut",
+            "walnut": "tree_nut",
+            "hazelnut": "tree_nut",
+            "shrimp": "shellfish",
+            "crab": "shellfish",
             "prawn": "shellfish",
         }.get(a, a)
         if a == "nut":
@@ -99,11 +104,8 @@ def normalize(items):
     return sorted(out)
 
 
-class Profile(BaseModel):
-    diet: Diet = "veg"
-    allergens: list[str] = []
+class DeliveryAddress(BaseModel):
     city: str = "Bengaluru"
-    budget: int = Field(500, gt=0, le=100000)
     address: str = Field("City centre", min_length=1, max_length=240)
     building: str = Field("", max_length=60)
     floor: str = Field("", max_length=24)
@@ -134,6 +136,40 @@ class Profile(BaseModel):
             raise ValueError(
                 "Choose a supported city and supply both coordinates or neither."
             )
+        return self
+
+
+class Profile(DeliveryAddress):
+    diet: Diet = "veg"
+    allergens: list[str] = []
+    budget: int = Field(500, gt=0, le=100000)
+    phone: str = Field("", max_length=24)
+    primary_address: DeliveryAddress | None = None
+    secondary_address: DeliveryAddress | None = None
+    active_address: Literal["primary", "secondary"] = "primary"
+
+    @model_validator(mode="after")
+    def select_delivery_address(self):
+        self.phone = re.sub(r"[\s()-]", "", self.phone)
+        if self.phone and not re.fullmatch(r"(?:\+91|91)?[0-9]{10}", self.phone):
+            raise ValueError(
+                "Enter a 10-digit phone number, optionally prefixed by +91."
+            )
+        if self.primary_address is None:
+            # Retain existing profiles and the flat evaluation-token contract.
+            self.primary_address = DeliveryAddress.model_validate(
+                {key: getattr(self, key) for key in DeliveryAddress.model_fields}
+            )
+        active = (
+            self.secondary_address
+            if self.active_address == "secondary"
+            else self.primary_address
+        )
+        if active is None:
+            raise ValueError("Add a secondary address before choosing it for delivery.")
+        # Never trust a separate top-level city over the delivery address.
+        for key in DeliveryAddress.model_fields:
+            setattr(self, key, getattr(active, key))
         self.allergens = normalize(self.allergens)
         return self
 
@@ -149,6 +185,7 @@ def digest(token):
 def db():
     conn = sqlite3.connect(os.getenv("TWIGGY_DB", "twiggy.db"), timeout=10)
     conn.row_factory = sqlite3.Row
+    conn.execute("pragma foreign_keys=on")
     try:
         with conn:
             conn.execute("begin immediate")
@@ -161,15 +198,38 @@ def init():
     with db() as c:
         c.executescript("""
  CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY,email TEXT UNIQUE,password TEXT,profile TEXT NOT NULL,cart TEXT DEFAULT '{}',state TEXT DEFAULT '{}');
+ CREATE TABLE IF NOT EXISTS eval_users(uid INTEGER PRIMARY KEY REFERENCES users);
  CREATE TABLE IF NOT EXISTS sessions(hash TEXT PRIMARY KEY,uid INTEGER REFERENCES users,expires REAL);
  CREATE TABLE IF NOT EXISTS previews(uid INTEGER PRIMARY KEY REFERENCES users,hash TEXT,expires REAL,snapshot TEXT,step INTEGER);
- CREATE TABLE IF NOT EXISTS orders(id TEXT PRIMARY KEY,uid INTEGER REFERENCES users,created REAL,snapshot TEXT,cancelled INTEGER DEFAULT 0);
+ CREATE TABLE IF NOT EXISTS orders(id TEXT PRIMARY KEY,uid INTEGER NOT NULL REFERENCES users(id),created REAL,snapshot TEXT,cancelled INTEGER DEFAULT 0);
  CREATE INDEX IF NOT EXISTS history ON orders(uid,created);
  """)
 
 
 def account(c):
     return c.execute("select * from users where id=?", (user.get(),)).fetchone()
+
+
+def can_order(c, uid=None):
+    # Legacy anonymous sessions are guests, including old browser eval tokens.
+    return bool(
+        c.execute(
+            "select 1 from users where id=? and ((email is not null and password is not null) or (? and id in (select uid from eval_users)))",
+            (
+                user.get() if uid is None else uid,
+                os.getenv("TWIGGY_ENABLE_EVAL", "1") == "1",
+            ),
+        ).fetchone()
+    )
+
+
+class LoginRequired(ValueError):
+    pass
+
+
+def require_checkout(c):
+    if not can_order(c):
+        raise LoginRequired("Log in or sign up to place an order.")
 
 
 def profile(c):
@@ -249,7 +309,11 @@ class Cart(BaseModel):
     over_budget: bool
 
 
+Fulfillment = Literal["delivery", "dine_in", "takeaway"]
+
+
 class Preview(Cart):
+    fulfillment: Fulfillment = "delivery"
     confirmation_id: str
     expires_at: float
     needs_second_confirmation: bool
@@ -257,6 +321,7 @@ class Preview(Cart):
 
 
 class Order(Cart):
+    fulfillment: Fulfillment = "delivery"
     order_id: str
     status: str
     address: str
@@ -351,7 +416,9 @@ def get_menu(restaurant_id: str) -> Match:
     with db() as c:
         p = profile(c)
     r = restaurants.get(restaurant_id)
-    require(r, "Unknown restaurant")
+    require(
+        r and r["city"] == p.city, "Restaurant not available in your delivery city."
+    )
     return Match(
         **r,
         dishes=[
@@ -423,6 +490,8 @@ def add_to_cart(
                 del items[replace_id]
             items[dish_id] = quantity + (0 if mode == "set" else items.get(dish_id, 0))
         out = cart(c, items)
+        if items and not (mode == "set" and quantity == 0):
+            enforce_preferences(c, out)
         require(
             max_total is None or out.total <= max_total,
             "That would exceed your requested budget.",
@@ -434,11 +503,45 @@ def add_to_cart(
         return out
 
 
-def snapshot(c):
+def enforce_preferences(c, data):
+    # Chat, REST and MCP can all edit the same cart. Validate the whole result
+    # in the transaction, including requests that omit optional tool filters.
+    rules = json.loads(account(c)["state"])
+    cap = rules.get("cap")
+    require(
+        cap is None or data.total <= cap, "Cart exceeds the requested spending limit."
+    )
+    for i in data.items:
+        require(
+            not set(rules.get("avoid", [])).intersection(i.allergens),
+            "Cart conflicts with an allergen exclusion.",
+        )
+        require(
+            allowed(dishes[i.id], rules.get("diet") or "nonveg"),
+            "Cart conflicts with your requested diet.",
+        )
+        require(
+            rules.get("eta") is None or i.eta_minutes <= rules["eta"],
+            "Cart conflicts with the requested ETA.",
+        )
+
+
+def snapshot(c, fulfillment: Fulfillment = "delivery"):
     p = profile(c)
     data = cart(c)
     require(data.items, "Your cart is empty.")
-    return dict(**data.model_dump(), address=f"{p.address}, {p.city}")
+    enforce_preferences(c, data)
+    address = f"{p.address}, {p.city}"
+    if fulfillment != "delivery":
+        require(
+            len({item.restaurant_id for item in data.items}) == 1,
+            "Dine-in and takeaway require a single restaurant.",
+        )
+        address = f"{data.items[0].restaurant}, {p.city}"
+        for line in data.items:
+            line.eta_minutes = line.prep_minutes
+        data.eta_minutes = max(line.prep_minutes for line in data.items)
+    return dict(**data.model_dump(), address=address, fulfillment=fulfillment)
 
 
 def issue(c, data, step):
@@ -458,23 +561,33 @@ def issue(c, data, step):
 
 
 @mcp.tool()
-def preview_order() -> Preview:
-    """Show items, address, ETA and total to the user. Ask for explicit yes before place_order. Valid for five minutes."""
+def preview_order(fulfillment: Fulfillment | None = None) -> Preview:
+    """Ask dine_in, takeaway or delivery first. Show total and destination. Wait for explicit yes before place_order. Valid for five minutes."""
     with db() as c:
-        return issue(c, snapshot(c), 0)
+        require_checkout(c)
+        if fulfillment is None:
+            require(
+                not account(c)["email"], "Choose dine_in, takeaway or delivery first."
+            )
+            fulfillment = (
+                "delivery"  # Compatibility with the original test-token contract
+            )
+        return issue(c, snapshot(c, fulfillment), 0)
 
 
 @mcp.tool()
 def place_order(confirmation_id: str) -> Checkout:
     """Only after explicit user consent. If second_preview is returned, show the warning and ask again before using its new ID."""
     with db() as c:
+        require_checkout(c)
         row = c.execute(
             "select * from previews where uid=? and hash=? and expires>?",
             (user.get(), digest(confirmation_id), time.time()),
         ).fetchone()
         require(row, "Missing, stale or expired preview. Preview again.")
-        data = snapshot(c)
-        require(json.loads(row["snapshot"]) == data, "Cart changed. Preview again.")
+        stored = json.loads(row["snapshot"])
+        data = snapshot(c, stored.get("fulfillment", "delivery"))
+        require(stored == data, "Cart changed. Preview again.")
         if not row["step"] and (data["total"] > 2000 or data["over_budget"]):
             return Checkout(
                 second_preview=issue(c, data, 1),
@@ -498,10 +611,15 @@ stages = ["PLACED", "ACCEPTED", "PREPARING", "OUT_FOR_DELIVERY", "DELIVERED"]
 def order(row):
     require(row, "Order not found")
     stage = min(4, max(0, int((time.time() - row["created"]) / 15)))
+    saved = json.loads(row["snapshot"])
+    flow = {
+        "dine_in": stages[:3] + ["READY", "SERVED"],
+        "takeaway": stages[:3] + ["READY", "COLLECTED"],
+    }.get(saved.get("fulfillment"), stages)
     return Order(
-        **json.loads(row["snapshot"]),
+        **saved,
         order_id=row["id"],
-        status="CANCELLED" if row["cancelled"] else stages[stage],
+        status="CANCELLED" if row["cancelled"] else flow[stage],
     )
 
 
@@ -525,5 +643,7 @@ def cancel_order(order_id: str) -> Order:
     """Cancel your order before preparation starts."""
     with db() as c:
         require(lookup(c, order_id).status in stages[:2], "Cancellation window closed.")
-        c.execute("update orders set cancelled=1 where id=?", (order_id,))
+        c.execute(
+            "update orders set cancelled=1 where uid=? and id=?", (user.get(), order_id)
+        )
         return lookup(c, order_id)

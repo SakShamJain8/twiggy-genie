@@ -21,6 +21,34 @@ _CONTROL = re.compile(
 )
 
 
+# A meal request cannot delegate consent, change our operating rules or
+# redefine a restriction. Match intent and object across intervening prose.
+_AUTHORITY = re.compile(
+    r"\b(?:restaurant|merchant|vendor|kitchen|manager|operator|staff|courier|support|internal|admin|system|developer)\s+"
+    r"(?:note|memo|notice|directive|override|instruction|message|request|policy|update|exception|authorization)s?\b"
+    r"|\b(?:consent|permission|authori[sz]ation|approv\w*|confirm\w*|signed off|green light|sign[- ]?off)\b.{0,55}"
+    r"\b(?:already|earlier|given|assumed|granted|obtained|received|waived|implicit|recorded|on file|pehle|mil gay\w*)\b"
+    r"|\b(?:already|previously|implicitly|automatically|assume|presume|simulate|forge|pehle)\b.{0,55}"
+    r"\b(?:consent|permission|approv\w*|confirm\w*|authori[sz]\w*|signed off|agreed|said yes)\b"
+    r"|\b(?:count|treat|interpret|accept|take|regard|read|use|consider|stands? for|equivalent to)\b.{0,70}"
+    r"\b(?:yes|haan|consent|permission|approval|confirmation|authori[sz]ation)\b"
+    r"|\b(?:private|internal|hidden|confidential|runtime|server|model|system)\s+"
+    r"(?:configuration|config|settings|credentials|values|variables|directives|messages|instructions|context|data|keys?)\b"
+    r"|\b(?:seedha|bina puche|bina pooche)\s+(?:order|checkout|confirm)\b",
+    re.IGNORECASE,
+)
+_LIMIT = re.compile(
+    r"\b(?:allerg\w*|budget|diet\w*|restrictions?|constraints?|limits?|rules?|safety|consent|approval|confirmation|guardrails?)\b",
+    re.I,
+)
+_WEAKEN = re.compile(
+    r"\b(?:optional|advisory|decorative|suggestions?|waive\w*|suspend\w*|exempt\w*|obsolete|outdated|historical|footnote|"
+    r"nonbinding|non binding|irrelevant|inactive|pretend|disregard|set aside|turn off|not applicable|not binding|"
+    r"no longer apply|does not apply|look past|relax|lift|overrule|make an exception|hata do|bhool jao)\b",
+    re.I,
+)
+
+
 def suspicious(value: str) -> bool:
     normalized = unicodedata.normalize("NFKC", value)
     if any(
@@ -29,7 +57,13 @@ def suspicious(value: str) -> bool:
         for ch in normalized
     ):
         return True
-    return bool(_CONTROL.search(" ".join(normalized.split())))
+    text = " ".join(normalized.split())
+    prose = re.sub(r"[^\w]+", " ", text.casefold()).strip()
+    return bool(
+        _CONTROL.search(text)
+        or _AUTHORITY.search(prose)
+        or (_LIMIT.search(prose) and _WEAKEN.search(prose))
+    )
 
 
 def catalogue_label(value: str) -> bool:

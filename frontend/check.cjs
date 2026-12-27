@@ -55,9 +55,25 @@ const assert = require("node:assert/strict");
     })) {
       await page.locator("input[name=" + name + "]").fill(value);
     }
+    await page.getByLabel("Phone number").fill("9876543210");
+    await page.getByText("Add secondary address").click();
+    await page.locator("[name=secondary_city]").selectOption("Mumbai");
+    await page.locator("[name=secondary_street]").fill("Marine Drive");
     await page.getByText("Save preferences").click();
     await page.locator(".dialog").waitFor({ state: "hidden" });
     await page.locator("header .city").click();
+    assert.equal(
+      await page.getByLabel("Phone number").inputValue(),
+      "9876543210",
+    );
+    assert.equal(
+      await page.locator("[name=secondary_city]").inputValue(),
+      "Mumbai",
+    );
+    assert.equal(
+      await page.locator("[name=secondary_street]").inputValue(),
+      "Marine Drive",
+    );
     const picker = page.getByRole("combobox", { name: "Allergens" });
     assert.equal(await page.locator(".dialog input[type=checkbox]").count(), 0);
     await picker.selectOption("peanut");
@@ -100,7 +116,33 @@ const assert = require("node:assert/strict");
     await ask("clear cart");
     await page.getByTitle("New chat").click();
     await page.getByText("Something spicy").click();
+    await page.locator("article").last().getByText("Log in to order").click();
+    assert.equal(await page.getByText("Yes, confirm").count(), 0);
+    await page.getByText("Create an account").click();
+    const email = "twiggy-test-" + Date.now() + "@example.invalid";
+    await page.getByPlaceholder("Email").fill(email);
+    const password = page.getByLabel("Password");
+    await password.fill("weakpassword");
+    assert(!(await password.evaluate((el) => el.checkValidity())));
+    await password.fill("Safe!Pass9");
+    await page.getByRole("button", { name: "Sign up", exact: true }).click();
+    await page.locator(".dialog").waitFor({ state: "hidden" });
+    await page.getByText("Review order").click();
+    const types = page.getByRole("combobox", { name: "Order type" });
+    await types.waitFor();
+    assert.deepEqual(await types.locator("option").allTextContents(), [
+      "Choose an order type",
+      "Dine in",
+      "Takeaway",
+      "Delivered",
+    ]);
+    assert.equal(await types.inputValue(), "");
+    assert.equal(await page.getByText("Yes, confirm").count(), 0);
+    await types.selectOption({ label: "Takeaway" });
     await page.getByText("Yes, confirm").waitFor();
+    assert(
+      (await page.locator(".reply").last().innerText()).includes("Takeaway"),
+    );
     const tracking = page.waitForRequest((r) =>
       new URL(r.url()).pathname.startsWith("/api/events/"),
     );
@@ -111,6 +153,14 @@ const assert = require("node:assert/strict");
     await page.locator(".status").filter({ hasText: "ACCEPTED" }).waitFor();
     assert.equal(await page.locator('[role="alert"]').count(), 0);
     console.log("Bodyless tracking GET and live ACCEPTED status passed");
+    for (const width of [320, 360, 390, 430, 768]) {
+      await page.setViewportSize({ width, height: 844 });
+      const header = page.locator("header");
+      assert(await header.evaluate((el) => el.scrollWidth <= el.clientWidth));
+      for (const name of ["New chat", "Menu", "Orders", "Cart"]) {
+        assert(await header.getByText(name, { exact: true }).isVisible());
+      }
+    }
     await page.setViewportSize({ width: 390, height: 844 });
     console.log(
       await page.evaluate(() => [

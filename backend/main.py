@@ -1,6 +1,9 @@
 from typing import Literal
 import asyncio
 import hashlib
+import unicodedata
+import json
+import re
 import os
 import secrets
 import sqlite3
@@ -8,7 +11,8 @@ import time
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse, StreamingResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -37,7 +41,14 @@ class Gateway:
         remote = path.rstrip("/") == "/mcp"
         if not remote and (
             not path.startswith("/api/")
-            or path in ["/api/signup", "/api/login", "/api/eval/token", "/api/options"]
+            or path
+            in [
+                "/api/guest",
+                "/api/signup",
+                "/api/login",
+                "/api/eval/token",
+                "/api/options",
+            ]
         ):
             return await api(scope, receive, send)
         req = Request(scope)
@@ -68,6 +79,19 @@ class Gateway:
 app = Gateway()
 
 
+@api.exception_handler(RequestValidationError)
+async def invalid_input(req, exc):
+    # Do not echo user credentials or profile data in validation errors.
+    return JSONResponse(
+        {"detail": exc.errors()[0]["msg"].removeprefix("Value error, ")}, 422
+    )
+
+
+@api.exception_handler(shop.LoginRequired)
+async def needs_login(req, exc):
+    return JSONResponse({"detail": str(exc)}, 403)
+
+
 @api.exception_handler(ValueError)
 async def invalid(req, exc):
     return JSONResponse({"detail": str(exc)}, 400)
@@ -94,36 +118,100 @@ def session(c, uid):
     return {"token": token}
 
 
+def anonymous(p, *, evaluation=False):
+    with db() as c:
+        uid = c.execute(
+            "insert into users(profile) values(?)", (p.model_dump_json(),)
+        ).lastrowid
+        if evaluation:
+            c.execute("insert into eval_users(uid) values(?)", (uid,))
+        return session(c, uid)
+
+
+@api.post("/api/guest")
+def guest(p: Profile):
+    return anonymous(p)
+
+
 @api.post("/api/eval/token")
 def fresh(p: Profile):
-    with db() as c:
-        return session(
-            c,
-            c.execute(
-                "insert into users(profile) values(?)", (p.model_dump_json(),)
-            ).lastrowid,
-        )
+    if os.getenv("TWIGGY_ENABLE_EVAL", "1") != "1":
+        raise HTTPException(404, "Evaluation disabled")
+    return anonymous(p, evaluation=True)
+
+
+def signed_in(c, uid, req):
+    result = session(c, uid)
+    auth = req.headers.get("authorization", "")
+    if not auth.startswith("Bearer "):
+        return result
+    token_hash = digest(auth[7:])
+    guest = c.execute(
+        "select users.* from users join sessions on sessions.uid=users.id where sessions.hash=? and sessions.expires>?",
+        (token_hash, time.time()),
+    ).fetchone()
+    if not guest or shop.can_order(c, guest["id"]):
+        return result
+    # Never transfer a preview or consent across accounts.
+    if json.loads(guest["cart"]):
+        ctx = user.set(uid)
+        try:
+            if json.loads(account(c)["cart"]):
+                result["notice"] = (
+                    "Your saved cart is still here. Guest items were not added."
+                )
+            else:
+                try:
+                    shop.cart(c, json.loads(guest["cart"]))
+                except ValueError:
+                    result["notice"] = (
+                        "The guest cart did not match your saved delivery city or food preferences."
+                    )
+                else:
+                    prefs = json.loads(guest["state"])
+                    keep = {
+                        k: prefs[k]
+                        for k in ("cap", "diet", "avoid", "eta")
+                        if k in prefs
+                    }
+                    c.execute(
+                        "update users set cart=?,state=? where id=?",
+                        (guest["cart"], json.dumps(keep), uid),
+                    )
+                    c.execute("delete from previews where uid=?", (uid,))
+        finally:
+            user.reset(ctx)
+    c.execute("delete from sessions where hash=?", (token_hash,))
+    return result
 
 
 @api.post("/api/signup")
-def signup(data: Signup):
+def signup(data: Signup, req: Request):
+    if not all(
+        re.search(rule, data.password) for rule in (r"[a-z]", r"[A-Z]", r"[0-9]")
+    ) or not any(unicodedata.category(ch)[0] in {"P", "S"} for ch in data.password):
+        raise HTTPException(
+            422,
+            "Use at least 8 characters including an uppercase letter, a lowercase letter, a number and a special character.",
+        )
     salt = secrets.token_hex(16)
     pw = salt + ":" + password(data.password, salt)
     try:
         with db() as c:
-            return session(
+            return signed_in(
                 c,
                 c.execute(
                     "insert into users(email,password,profile) values(?,?,?)",
                     (data.email.lower(), pw, data.profile.model_dump_json()),
                 ).lastrowid,
+                req,
             )
     except sqlite3.IntegrityError:
         raise HTTPException(409, "Email already registered")
 
 
 @api.post("/api/login")
-def login(data: Login):
+def login(data: Login, req: Request):
     with db() as c:
         r = c.execute(
             "select * from users where email=?", (data.email.lower(),)
@@ -132,7 +220,7 @@ def login(data: Login):
     if not secrets.compare_digest(password(data.password, salt), pw):
         raise HTTPException(401, "Invalid email or password")
     with db() as c:
-        return session(c, r["id"])
+        return signed_in(c, r["id"], req)
 
 
 @api.post("/api/logout")
@@ -195,7 +283,7 @@ async def events(order_id: str):
             status = shop.track_order(order_id).status
             if status != last:
                 yield f"data: {status}\n\n"
-            if status in ("DELIVERED", "CANCELLED"):
+            if status in ("DELIVERED", "CANCELLED", "SERVED", "COLLECTED"):
                 break
             last = status
             await asyncio.sleep(1)
@@ -220,7 +308,13 @@ def edit(data: Edit):
     return shop.add_to_cart(**data.model_dump())
 
 
-api.post("/api/preview")(shop.preview_order)
+class PreviewChoice(BaseModel):
+    fulfillment: shop.Fulfillment
+
+
+@api.post("/api/preview")
+def preview(data: PreviewChoice | None = None):
+    return shop.preview_order(data.fulfillment if data else None)
 
 
 class Consent(BaseModel):
@@ -258,6 +352,54 @@ async def message(data: Message, req: Request):
         chat(data.text, req.headers["authorization"], app, data.receipt),
         media_type="application/x-ndjson",
         headers={"X-Accel-Buffering": "no", "Cache-Control": "no-store"},
+    )
+
+
+class SpeechRequest(BaseModel):
+    text: str = Field(min_length=1, max_length=1200)
+
+
+@api.post("/api/speech")
+def speech(data: SpeechRequest):
+    """Return speech in memory. Never play audio on the server or save audio files."""
+    if os.name != "nt":
+        raise HTTPException(501, "Use browser speech.")
+    try:
+        import io
+        import wave
+        import pythoncom
+        from win32com.client import Dispatch
+
+        pythoncom.CoInitialize()
+        try:
+            speaker = Dispatch("SAPI.SpVoice")
+            stream = Dispatch("SAPI.SpMemoryStream")
+            speaker.AudioOutputStream = stream
+            # SVSFIsNotXML makes all strings plain speech, including markup.
+            speaker.Speak(
+                data.text.replace("₹", " rupees ").replace("×", " times "), 16
+            )
+            fmt = stream.Format.GetWaveFormatEx()
+            audio = io.BytesIO()
+            with wave.open(audio, "wb") as out:
+                out.setparams(
+                    (
+                        fmt.Channels,
+                        fmt.BitsPerSample // 8,
+                        fmt.SamplesPerSec,
+                        0,
+                        "NONE",
+                        "",
+                    )
+                )
+                out.writeframes(bytes(stream.GetData()))
+            del speaker, stream, fmt
+        finally:
+            pythoncom.CoUninitialize()
+    except Exception:
+        raise HTTPException(503, "Use browser speech.") from None
+    return Response(
+        audio.getvalue(), media_type="audio/wav", headers={"Cache-Control": "no-store"}
     )
 
 

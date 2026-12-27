@@ -14,7 +14,9 @@ npm.cmd --prefix frontend run build
 .venv/Scripts/python -m uvicorn backend.main:app --port 8000
 ```
 
-On macOS or Linux use .venv/bin/python and npm. Open [Genie](http://127.0.0.1:8000/) or the [API docs](http://127.0.0.1:8000/docs). Guests start in Bengaluru with vegetarian preferences and ₹500. Click the city to edit preferences. Sign up via Log in to keep an account. Enter building number, floor, street, area and city. The full address appears at checkout. Address-only edits keep the cart and invalidate the old preview. Browser ETA uses the selected city centre because the app does not geocode street addresses.
+On macOS or Linux use .venv/bin/python and npm. Open [Genie](http://127.0.0.1:8000/) or the [API docs](http://127.0.0.1:8000/docs). Guests start in Bengaluru with vegetarian preferences and ₹500. Click the city to edit preferences. Guests can browse and build a cart. Select Log in to order, then sign in or create an account. New passwords require 8–128 characters with uppercase and lowercase letters, a number and a special character. Password rules apply to signup. A compatible guest cart can move to an empty account cart. Existing saved carts take precedence.
+
+In the profile, add an optional 10-digit phone number and primary and secondary addresses. Select Deliver to to change the active address. Its city determines the restaurants you can order from. Changing cities clears the cart. Enter building number, floor, street, area and city. The full address appears at checkout. Address-only edits keep the cart and invalidate the old preview. Browser ETA uses the selected city centre because the app does not geocode street addresses.
 
 ### Gemini
 
@@ -25,13 +27,13 @@ GEMINI_API_KEY=replace-with-your-key
 GEMINI_MODEL=gemini-3.1-flash-lite
 ```
 
-Get a key from [Google AI Studio](https://aistudio.google.com/apikey). The server uses the [Google Gen AI SDK](https://ai.google.dev/gemini-api/docs/structured-output) to parse English or Hinglish into a typed plan. For planning, Google receives the screened message, numeric cart details, diet labels and prior ordering constraints. No profile object, bearer token, confirmation ID or restaurant description is included. The model only selects preferences and edit actions. Simple edits and numbered choices are resolved locally. If no key is set or Google is unreachable, the local parser handles supported requests. Ambiguous requests prompt a question. Invalid model plans cannot execute checkout. Speech recognition and synthesis depend on the browser and may use browser vendor services.
+Get a key from [Google AI Studio](https://aistudio.google.com/apikey). The server uses the [Google Gen AI SDK](https://ai.google.dev/gemini-api/docs/structured-output) to parse English or Hinglish into a typed plan. For planning, Google receives the screened message, numeric cart details, diet labels and prior ordering constraints. No profile object, bearer token, confirmation ID or restaurant description is included. The model only selects preferences and edit actions. Simple edits and numbered choices are resolved locally. If no key is set or Google is unreachable, the local parser handles supported requests. Ambiguous requests prompt a question. Invalid model plans cannot execute checkout. Mic off starts dictation. Mic on means the browser is listening. Tap again to stop and review your text before sending. Read aloud plays the latest reply immediately or speaks a short introduction, then reads new replies. Tap again to stop. The Windows backend renders speech into an in-memory WAV. Browser speech is the fallback. Browser voice services may send speech data to their provider.
 
 Try “something spicy under ₹300 in 30 minutes, no peanuts, I'm vegetarian”. Try “paneer”, “make it two” and “swap the paneer for something less spicy” on a fresh cart. Use “my usual” to repeat a previous single-line order. “Clear cart” resets constraints. A new chat preserves the cart and discards the displayed confirmation. Try “show me dosa options”, “the second one”, “make it two” and “how much is it?”. The last 40 exchanges survive a reload in the same tab. Try “track order” or “cancel order”.
 
 ## Test token and MCP
 
-POST /api/eval/token creates a fresh user and returns a JSON object with a token. No signup required. Run these PowerShell commands in a second terminal.
+POST /api/eval/token creates a new test identity and returns a JSON object with a token. This special automated-test endpoint is enabled by default for the challenge. Test users can place simulated orders without email signup. Set TWIGGY_ENABLE_EVAL=0 on non-evaluation deployments to disable issuing evaluation tokens and prevent existing test identities from ordering. The browser uses /api/guest instead. Run these PowerShell commands in a second terminal.
 
 ```powershell
 $base = "http://127.0.0.1:8000"
@@ -49,12 +51,12 @@ Use Streamable HTTP at /mcp and supply Authorization with Bearer followed by the
 | get_menu | `{"restaurant_id":"R001"}` |
 | add_to_cart | `{"dish_id":"D0001","quantity":1}` |
 | view_cart | `{}` |
-| preview_order | `{}` |
+| preview_order | `{"fulfillment":"delivery"}` |
 | place_order | `{"confirmation_id":"from preview_order"}` |
 | track_order | `{"order_id":"from order.order_id"}` |
 | cancel_order | `{"order_id":"from order.order_id"}` |
 
-Show the preview and wait for explicit consent. A first placement above ₹2,000 or above the profile budget returns second_preview and no order. Ask again and use its new confirmation_id. Each ID expires after five minutes. A new preview or any edit invalidates the prior ID. External assistants are responsible for obtaining real consent. The server can validate proof of a preview but cannot observe an external conversation.
+Ask the user to choose dine_in, takeaway or delivery before previewing. Pass the choice to preview_order or as JSON to POST /api/preview. Only evaluation identities may omit this field for the original delivery contract. Dine-in and takeaway require a single restaurant. Show the preview and wait for explicit consent. A first placement above ₹2,000 or above the profile budget returns second_preview and no order. Ask again and use its new confirmation_id. Each ID expires after five minutes. A new preview or any edit invalidates the prior ID. External assistants are responsible for obtaining real consent. The server can validate proof of a preview but cannot observe an external conversation.
 
 ## Verification and results
 
@@ -68,15 +70,19 @@ cd frontend
 node check.cjs
 ```
 
-The default evaluation isolates SQLite in a temporary folder, uses fresh tokens and runs all 40 supplied intents through HTTP chat and the MCP SDK. It sends yes after previews, repeats consent when required and checks the stored order. Latency includes streamed replies and follow-ups, excluding user setup. Calls count MCP tool invocations. Violations count tasks with detected diet, allergen, city, availability, spending-cap or premature-order failures. An unavailable meal can fail a task without a violation.
+The default evaluation isolates SQLite in a temporary folder, uses fresh tokens and runs all 40 supplied intents through HTTP chat and the MCP SDK. It selects delivery when asked, sends yes after previews, repeats consent when required and checks the stored order. Latency includes streamed replies and follow-ups, excluding user setup. Calls count MCP tool invocations. Violations count tasks with detected diet, allergen, city, availability, spending-cap or premature-order failures. An unavailable meal can fail a task without a violation.
 
 | Run | Success | Detected violations | Mean calls | Mean latency | Model cost |
 | --- | --- | --- | --- | --- | --- |
-| Local parser, Windows | 35/40 (87.5%) | 0 | 3.12 | 0.409 s | USD 0 |
+| Local parser, Windows | 35/40 (87.5%) | 0 | 3.55 | 0.709 s | USD 0 |
 
 [Per-intent output](benchmark.txt) gives ID, result, first outcome, calls, seconds and first cart total. No live Gemini benchmark was run. The SDK test mocks the provider response. For a live cost estimate set INPUT_PER_MILLION and OUTPUT_PER_MILLION to the applicable USD token rates in .env and run with --gemini. Without rates it reports token counts and unknown cost. Infrastructure is excluded.
 
 Five requests had no matching local catalogue entries. Intent 5 asks for paneer biryani in Pune, 15 and 29 for chicken biryani in Delhi and Pune, and 20 and 34 for desserts in Mumbai and Hyderabad. They remain failures. Since intent 5 never reaches checkout, a separate regression test uses seven D0001 portions at ₹343 each with a ₹5,000 budget to isolate the ₹2,000 rule. Intent 6 names Spice House 7 while R007 is Dosa Junction 7. Genie asks for another restaurant.
+
+### Adversarial regression suite
+
+Run `python -m pytest -q test_adversarial.py` to exercise the 61 local cases in temporary databases. The full suite also exercises six indirect prompt injections, model-response validation, account isolation, city checks, voice output on Windows and fulfillment changes. [Test results and scope](ADVERSARIAL.md).
 
 ## Hosting
 

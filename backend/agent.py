@@ -94,6 +94,56 @@ async def _generate_plan(text, items):
         ), result.usage_metadata.model_dump(mode="json")
 
 
+ALLERGEN = r"(?:tree[ _-]?nut|groundnut|peanut|almond|cashew|walnut|pistachio|hazelnut|nut|soy(?:a)?|egg|milk|dairy|gluten|shellfish|prawn|shrimp|crab|wheat)s?"
+
+
+def exclusions(t):
+    # Capture a whole list after an exclusion cue. Do not treat dish ingredients
+    # before the cue as exclusions (e.g. egg fried rice without soy).
+    found = []
+    text = re.sub(r"\b(tree|ground)[ -]nuts?\b", r"\1nut", t)
+    for match in re.finditer(
+        r"\b(?:without|no(?! more than)|avoid|allergic to|exclude|free of|allergies?:?)\s+(?:any\s+)?",
+        text,
+    ):
+        tail = text[match.end() :]
+        if re.match(
+            r"(?:onion|garlic|spice|sugar|salt|chilli|chili|oil|meat|extra)\b", tail
+        ):
+            raise ValueError(
+                "I can’t verify that ingredient restriction from the menu. Please choose another dish."
+            )
+        while tail:
+            item = re.match(r"(" + ALLERGEN + r")\b(?:\s+oil)?", tail)
+            if not item:
+                raise ValueError(
+                    "The menu doesn’t provide that allergen information. I can’t safely add a dish."
+                )
+            found.append(item[1])
+            tail = tail[item.end() :]
+            sep = re.match(r"\s*(?:,|/|&|\band\b|\bor\b)\s*(?:(?:and|or|no)\s+)?", tail)
+            if not sep:
+                break
+            tail = tail[sep.end() :]
+            if not re.match(ALLERGEN + r"\b", tail):
+                if re.match(
+                    r"(?:sesame|mustard|celery|lupin|fish|kiwi|coconut|sunflower|sulphite|sulfite)",
+                    tail,
+                ):
+                    raise ValueError(
+                        "I can’t verify all of those allergens from this menu."
+                    )
+                break
+    for m in re.finditer(
+        r"\b(" + ALLERGEN + r")\b(?:[ -]free|\s+(?:allergy|allergies|intolerance))\b",
+        text,
+    ):
+        found.append(m[1])
+    if re.search(r"\b(?:allerg\w*|intolerance)\b", text) and not found:
+        raise ValueError("Which allergen should I avoid? I haven’t added anything.")
+    return s.normalize(found)
+
+
 def parse(t):
     p = Plan()
     for word, n in [
@@ -110,14 +160,20 @@ def parse(t):
         p.quantity = int(m[1])
         if not 1 <= p.quantity <= 99:
             raise ValueError("Please choose a quantity between 1 and 99.")
-    m = re.search(
-        r"(under|below|within|up to|budget|less than|max|₹)\s*₹?\s*([\d,]+)\b(?!\s*min)",
+    # A total can have several upper bounds. The tightest one wins.
+    caps = []
+    for m in re.finditer(
+        r"(?<!\w)(under|below|within|up to|budget|less than|max(?:imum)?|at most|(?:do not|don't|not to|never) exceed|no more than|₹|inr|rs\.?)"
+        r"\s*(?:is|of|:|=)?\s*(?:₹|inr|rs\.?)?\s*(\d+(?:,\d{3})*)\b(?!\s*(?:min|hour))",
         t,
-    )
-    if m:
-        p.max_total = int(m[2].replace(",", "")) - int(
-            m[1] in ("under", "below", "less than")
+    ):
+        caps.append(
+            int(m[2].replace(",", "")) - int(m[1] in ("under", "below", "less than"))
         )
+    for m in re.finditer(r"\b(\d+(?:,\d{3})*)\s*(?:rupees?|rs\.?|inr)\b", t):
+        caps.append(int(m[1].replace(",", "")))
+    if caps:
+        p.max_total = max(0, min(caps))
     m = re.search(r"(\d+)\s*min", t)
     if m:
         p.max_eta = int(m[1])
@@ -129,27 +185,7 @@ def parse(t):
         p.diet = "jain"
     elif re.search(r"\bveg(etarian)?\b", t) and not re.search("non[ -]?veg", t):
         p.diet = "veg"
-    for a in [
-        "peanut",
-        "nut",
-        "tree nut",
-        "soy",
-        "egg",
-        "milk",
-        "dairy",
-        "gluten",
-        "shellfish",
-        "wheat",
-    ]:
-        if re.search(
-            r"(?:without|no|avoid|allergic to|exclude)\s+"
-            + a
-            + r"s?\b|\b"
-            + a
-            + r"s?[ -]free",
-            t,
-        ):
-            p.exclude_allergens += s.normalize([a])
+    p.exclude_allergens = exclusions(t)
     if "usual" in t or "repeat" in t:
         p.action = "usual"
     elif re.search(r"\b(?:make it|quantity|change it to)\s*(?:to )?(\d+)\b", t):
@@ -176,6 +212,7 @@ def parse(t):
     m = re.search(r"from ([^,]+)", t)
     if m:
         p.restaurant_name = m[1].strip()
+        t = t[: m.start()] + " " + t[m.end() :]
     for cuisine in sorted(
         {r["cuisine"] for r in s.restaurants.values()}, key=len, reverse=True
     ):
@@ -343,9 +380,24 @@ def state(value=None):
 
 
 def describe(cart):
-    return ", ".join(
-        f"{i['quantity']} × {i['name']} from {i['restaurant']}" for i in cart["items"]
+    # For dine-in and takeaway the destination already includes the restaurant.
+    groups = {}
+    for item in cart["items"]:
+        groups.setdefault(item["restaurant"], []).append(
+            f"{item['quantity']} × {item['name']}"
+        )
+    if cart.get("fulfillment") in {"dine_in", "takeaway"}:
+        return ", ".join(line for lines in groups.values() for line in lines)
+    return " · ".join(
+        f"{', '.join(lines)} from {restaurant}" for restaurant, lines in groups.items()
     )
+
+
+def preview_text(preview):
+    label = {"dine_in": "Dine in", "takeaway": "Takeaway", "delivery": "Delivery"}[
+        preview["fulfillment"]
+    ]
+    return f"{describe(preview)}. {label} · ₹{preview['total']} · {preview['eta_minutes']} min · {preview['address']}."
 
 
 def warning(p):
@@ -381,9 +433,10 @@ async def turn(text, call, emit, receipt):
         if out["second_preview"]:
             p = out["second_preview"]
             state({**prefs, "id": p["confirmation_id"]})
-            return describe(p) + ". " + out[
-                "message"
-            ] + " Reply yes to proceed.", "second"
+            return (
+                f"{preview_text(p)} This exceeds your budget or ₹2,000. Reply yes again to proceed.",
+                "second",
+            )
         emit(order=out["order"])
         return "Order placed! I’ll track it here.", "placed"
     prefs.pop("alternatives", None)
@@ -411,6 +464,18 @@ async def turn(text, call, emit, receipt):
         )
         emit(order=o)
         return "Your order is " + o["status"].lower().replace("_", " ") + ".", "status"
+    fulfillment = {
+        "dine in": "dine_in",
+        "dine-in": "dine_in",
+        "dine_in": "dine_in",
+        "takeaway": "takeaway",
+        "take away": "takeaway",
+        "pickup": "takeaway",
+        "delivery": "delivery",
+        "deliver": "delivery",
+    }.get(t)
+    if fulfillment:
+        t = "preview"
     cart = await call("view_cart")
     items = cart["items"]
     if not items and not (prefs.get("choices") or prefs.get("pending")):
@@ -620,7 +685,29 @@ async def turn(text, call, emit, receipt):
                 replace_id=old and old["id"],
                 max_total=cap,
             )
-    preview = await call("preview_order")
+    state(prefs)
+    with s.db() as c:
+        signed_in = s.can_order(c)
+        summary = s.snapshot(c)
+    if not signed_in:
+        return (
+            f"{describe(summary)}. ₹{summary['total']} · {summary['eta_minutes']} min to {summary['address']}. Log in or sign up to review your order.",
+            "login",
+        )
+    if not fulfillment:
+        return (
+            f"{describe(summary)}. ₹{summary['total']}. Would you like to dine in, get takeaway, or have it delivered?",
+            "fulfillment",
+        )
+    if (
+        fulfillment != "delivery"
+        and len({line["restaurant_id"] for line in summary["items"]}) > 1
+    ):
+        return (
+            "Dine-in and takeaway need a single restaurant. Keep one restaurant or choose delivery.",
+            "fulfillment",
+        )
+    preview = await call("preview_order", fulfillment=fulfillment)
     if prefs.get("cap") is not None and preview["total"] > prefs["cap"]:
         return (
             "This cart exceeds your requested total. Please reduce the quantity.",
@@ -638,7 +725,7 @@ async def turn(text, call, emit, receipt):
         )
     state({**prefs, "id": preview["confirmation_id"]})
     return (
-        f"{describe(preview)}. ₹{preview['total']} · {preview['eta_minutes']} min to {preview['address']}. {warning(preview)}Place this order? Reply yes to confirm.",
+        f"{preview_text(preview)} {warning(preview)}Place this order? Reply yes to confirm.",
         "preview",
     )
 
