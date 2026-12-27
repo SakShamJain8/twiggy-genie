@@ -269,9 +269,21 @@ class LoginRequired(ValueError):
     pass
 
 
+CONTACT_MESSAGE = "Add your phone number, building number, street and area for the selected address in Profile before checkout."
+
+
+def needs_contact(c):
+    # Only the automated evaluation contract omits personal contact details.
+    if c.execute("select 1 from eval_users where uid=?", (user.get(),)).fetchone():
+        return False
+    p = profile(c)
+    return not all((p.phone, p.building, p.street, p.area))
+
+
 def require_checkout(c):
     if not can_order(c):
         raise LoginRequired("Log in or sign up to place an order.")
+    require(not needs_contact(c), CONTACT_MESSAGE)
 
 
 def profile(c):

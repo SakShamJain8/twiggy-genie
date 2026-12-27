@@ -240,7 +240,11 @@ def options():
 @api.get("/api/profile")
 def me():
     with db() as c:
-        return {**profile(c).model_dump(), "email": account(c)["email"]}
+        return {
+            **profile(c).model_dump(),
+            "email": account(c)["email"],
+            "needs_contact": shop.needs_contact(c),
+        }
 
 
 @api.put("/api/profile")

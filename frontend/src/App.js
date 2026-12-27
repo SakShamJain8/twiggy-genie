@@ -592,13 +592,13 @@ export default function App() {
   async function send(text) {
     if (busy || !ready || !text.trim()) return;
     if (
-      !p.email &&
+      (!p.email || p.needs_contact) &&
       /^(yes|haan|han|हाँ|checkout|preview|preview order)[.! ]*$/i.test(
         text.trim(),
       )
     ) {
       E("");
-      D("login");
+      D(p.email ? "profile" : "login");
       return;
     }
     setMenu(false);
@@ -1035,6 +1035,14 @@ export default function App() {
                           ))}
                         </details>
                       )}
+                      {n === msgs.length - 1 && m.kind === "contact" && (
+                        <button
+                          className="primary"
+                          onClick={() => D("profile")}
+                        >
+                          Complete profile
+                        </button>
+                      )}
                       <div className="reply">{m.reply || "Checking…"}</div>
                       {n === msgs.length - 1 &&
                         p.email &&
@@ -1262,7 +1270,12 @@ export default function App() {
               disabled={!count || busy}
               onClick={() => send("preview")}
             >
-              {p.email ? "Review order" : "Log in to order"} <ArrowUpRight />
+              {!p.email
+                ? "Log in to order"
+                : p.needs_contact
+                  ? "Complete profile to order"
+                  : "Review order"}{" "}
+              <ArrowUpRight />
             </button>
           </div>
         </aside>
@@ -1327,7 +1340,7 @@ export default function App() {
                 {modal === "profile" ? (
                   <>
                     <label>
-                      Phone number (optional)
+                      Phone number (required to order)
                       <input
                         type="tel"
                         autoComplete="tel"
@@ -1337,6 +1350,11 @@ export default function App() {
                         placeholder="+91 98765 43210"
                       />
                     </label>
+                    <small>
+                      All orders require a phone number, building number,
+                      street, area and city for the selected address. Floor is
+                      optional.
+                    </small>
                     <Addresses profile={p} cities={opts.cities} />
                     <label>
                       Diet

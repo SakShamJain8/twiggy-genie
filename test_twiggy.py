@@ -439,6 +439,17 @@ def test_guest_cart_login_and_signup(c):
     assert c.get("/api/cart").status_code == 401
     c.headers["authorization"] = "Bearer " + token
     assert c.get("/api/cart").json()["total"] == 343
+    assert turn(c, "preview")[-1]["kind"] == "contact"
+    complete = dict(
+        phone="9876543210", building="42", street="Main Road", area="Central"
+    )
+    for missing in complete:
+        partial = {**complete, missing: " "}
+        assert c.put("/api/profile", json=partial).json()["needs_contact"]
+        for mode in ("dine_in", "takeaway", "delivery"):
+            assert c.post("/api/preview", json={"fulfillment": mode}).status_code == 400
+        assert "phone" in place(c, "fake").text
+    assert not c.put("/api/profile", json=complete).json()["needs_contact"]
     assert place(c, preview(c)).json()["order"]
     c.post("/api/logout")
     guest_session(c)
@@ -453,8 +464,18 @@ def test_guest_cart_login_and_signup(c):
 def test_delivery_city_and_user_ownership(c):
     data = {
         "phone": "+91 98765 43210",
-        "primary_address": {"city": "Bengaluru", "street": "12th Main"},
-        "secondary_address": {"city": "Mumbai", "street": "Marine Drive"},
+        "primary_address": {
+            "city": "Bengaluru",
+            "building": "12",
+            "area": "Central",
+            "street": "12th Main",
+        },
+        "secondary_address": {
+            "city": "Mumbai",
+            "building": "8",
+            "area": "South",
+            "street": "Marine Drive",
+        },
     }
 
     def register(email):
@@ -484,7 +505,7 @@ def test_delivery_city_and_user_ownership(c):
     if result["second_preview"]:
         result = place(c, result["second_preview"]["confirmation_id"]).json()
     order = result["order"]
-    assert order["address"] == "Marine Drive, Mumbai"
+    assert order["address"] == "8, Marine Drive, South, Mumbai"
     oid = order["order_id"]
     register("two@example.org")
     assert not c.get("/api/orders").json()
@@ -495,7 +516,10 @@ def test_delivery_city_and_user_ownership(c):
         "/api/profile",
         json={**data, "phone": "9000000000", "active_address": "primary"},
     ).is_success
-    assert c.get("/api/orders/" + oid).json()["address"] == "Marine Drive, Mumbai"
+    assert (
+        c.get("/api/orders/" + oid).json()["address"]
+        == "8, Marine Drive, South, Mumbai"
+    )
     assert (
         c.put("/api/profile", json={"active_address": "secondary"}).status_code == 422
     )

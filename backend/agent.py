@@ -689,6 +689,8 @@ async def turn(text, call, emit, receipt):
     state(prefs)
     with s.db() as c:
         signed_in = s.can_order(c)
+        if signed_in and s.needs_contact(c):
+            return s.CONTACT_MESSAGE, "contact"
         summary = s.snapshot(c)
     if not signed_in:
         return (
