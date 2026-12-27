@@ -460,7 +460,8 @@ async def turn(text, call, emit, receipt):
         if not r:
             return "You have no orders yet.", "refuse"
         o = await call(
-            "cancel_order" if t.startswith("cancel") else "track_order", order_id=r[0]
+            "cancel_order" if t.startswith("cancel") else "track_order",
+            order_id=r["id"],
         )
         emit(order=o)
         return "Your order is " + o["status"].lower().replace("_", " ") + ".", "status"
@@ -561,7 +562,7 @@ async def turn(text, call, emit, receipt):
                 ).fetchone()
             if not r:
                 return "What would you like for your first order?", "clarify"
-            usual = json.loads(r[0])["items"]
+            usual = json.loads(r["snapshot"])["items"]
             if len(usual) != 1:
                 return "Which item from your last order would you like?", "clarify"
             p.query = usual[0]["id"]

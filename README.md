@@ -86,7 +86,18 @@ Run `python -m pytest -q test_adversarial.py` to exercise the 61 local cases in 
 
 ## Hosting
 
-Build the supplied Dockerfile with `docker build -t twiggy .` and run `docker run --rm -p 8000:8000 -v twiggy-data:/data --env-file .env twiggy`. Omit --env-file for local mode. Use one replica, TLS at the reverse proxy, a persistent /data volume and TWIGGY_HOSTS set to the external hostname including a nonstandard port if present. Forward Authorization and preserve Host. Disable buffering for /api/chat and /api/events. Set PORT if needed. The container recipe has not been run locally. There is no hosted endpoint configured.
+### Vercel
+
+Import the repository root with the Other preset. Use the commands and rewrites in vercel.json. React is built into frontend/build. The Python function in api/index.py serves /api/* and /mcp.
+
+1. Connect a dedicated PostgreSQL database to Production using the Storage tab. Supply a pooled DATABASE_URL or POSTGRES_URL. Use a separate database for any preview environment. Tables are created automatically on startup. No local SQLite data is copied.
+2. Set GEMINI_API_KEY as a sensitive production environment variable and optionally set GEMINI_MODEL. Keep both server-side. Set TWIGGY_HOSTS for any additional custom domains. Leave TWIGGY_DB unset.
+3. Deploy from the repository root using the Git integration or vercel deploy --prod. Run python smoke.py https://YOUR-DOMAIN to check the evaluation token, MCP schemas and menu. Use TWIGGY_ENABLE_EVAL=0 outside the challenge.
+4. Microphone input and speech playback depend on browser support. The Windows voice fallback is local only.
+
+### Docker
+
+Build the supplied Dockerfile with `docker build -t twiggy .` and run `docker run --rm -p 8000:8000 -v twiggy-data:/data --env-file .env twiggy`. Omit --env-file for local mode. Use one replica, TLS at the reverse proxy, a persistent /data volume and TWIGGY_HOSTS set to the external hostname including a nonstandard port if present. Forward Authorization and preserve Host. Disable buffering for /api/chat and /api/events. Set PORT if needed. The container recipe has not been run locally.
 
 This is a demo with open test-user creation. Add rate limits, key usage quotas and abuse controls before exposing a billable model publicly. Allergen checks use dataset labels only and cannot establish kitchen cross-contact safety. See [architecture](ARCHITECTURE.md).
 

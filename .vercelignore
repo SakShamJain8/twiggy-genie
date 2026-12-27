@@ -1,0 +1,17 @@
+.venv
+.vercel
+.env*
+*.db*
+*.sqlite*
+*.log
+*.pem
+*.key
+.frontend-history
+.pytest_cache
+.ruff_cache
+__pycache__
+node_modules
+frontend/build
+frontend/desktop.png
+dataset/*.csv
+dataset/intents.json

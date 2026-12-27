@@ -6,7 +6,6 @@ import json
 import re
 import os
 import secrets
-import sqlite3
 import time
 from contextlib import asynccontextmanager
 
@@ -66,7 +65,7 @@ class Gateway:
             return await JSONResponse(
                 {"detail": "Sign in again"}, 401, headers={"WWW-Authenticate": "Bearer"}
             )(scope, receive, send)
-        ctx = user.set(row[0])
+        ctx = user.set(row["uid"])
         try:
             if remote:
                 scope["path"] = "/mcp"
@@ -121,8 +120,8 @@ def session(c, uid):
 def anonymous(p, *, evaluation=False):
     with db() as c:
         uid = c.execute(
-            "insert into users(profile) values(?)", (p.model_dump_json(),)
-        ).lastrowid
+            "insert into users(profile) values(?) returning id", (p.model_dump_json(),)
+        ).fetchone()["id"]
         if evaluation:
             c.execute("insert into eval_users(uid) values(?)", (uid,))
         return session(c, uid)
@@ -196,18 +195,14 @@ def signup(data: Signup, req: Request):
         )
     salt = secrets.token_hex(16)
     pw = salt + ":" + password(data.password, salt)
-    try:
-        with db() as c:
-            return signed_in(
-                c,
-                c.execute(
-                    "insert into users(email,password,profile) values(?,?,?)",
-                    (data.email.lower(), pw, data.profile.model_dump_json()),
-                ).lastrowid,
-                req,
-            )
-    except sqlite3.IntegrityError:
-        raise HTTPException(409, "Email already registered")
+    with db() as c:
+        row = c.execute(
+            "insert into users(email,password,profile) values(?,?,?) on conflict(email) do nothing returning id",
+            (data.email.lower(), pw, data.profile.model_dump_json()),
+        ).fetchone()
+        if not row:
+            raise HTTPException(409, "Email already registered")
+        return signed_in(c, row["id"], req)
 
 
 @api.post("/api/login")
@@ -253,9 +248,12 @@ def change(p: Profile):
     with db() as c:
         old = profile(c)
         reset = (p.city, p.diet, p.allergens) != (old.city, old.diet, old.allergens)
+        state = {} if reset else json.loads(account(c)["state"])
+        for key in ("id", "choices"):
+            state.pop(key, None)
         c.execute(
-            "update users set profile=?,cart=case when ? then '{}' else cart end,state=case when ? then '{}' else json_remove(state,'$.id','$.choices') end where id=?",
-            (p.model_dump_json(), reset, reset, user.get()),
+            "update users set profile=?,cart=case when ? then '{}' else cart end,state=? where id=?",
+            (p.model_dump_json(), reset, json.dumps(state), user.get()),
         )
         c.execute("delete from previews where uid=?", (user.get(),))
     return me()
@@ -338,9 +336,12 @@ class Message(BaseModel):
 @api.post("/api/chat/reset")
 def reset_chat():
     with db() as c:
+        row = account(c)
+        state = json.loads(row["state"]) if json.loads(row["cart"]) else {}
+        for key in ("id", "choices", "pending", "alternatives", "quantity_target"):
+            state.pop(key, None)
         c.execute(
-            "update users set state=case when cart='{}' then '{}' else json_remove(state,'$.id','$.choices','$.pending','$.alternatives','$.quantity_target') end where id=?",
-            (user.get(),),
+            "update users set state=? where id=?", (json.dumps(state), user.get())
         )
         c.execute("delete from previews where uid=?", (user.get(),))
     return {"ok": True}

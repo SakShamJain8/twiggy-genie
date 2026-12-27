@@ -181,8 +181,40 @@ def digest(token):
     return hashlib.sha256(token.encode()).hexdigest()
 
 
+def postgres_url():
+    if os.getenv("TWIGGY_DB") and not os.getenv("VERCEL"):
+        return None
+    url = os.getenv("DATABASE_URL") or os.getenv("POSTGRES_URL")
+    if not url and os.getenv("VERCEL"):
+        raise RuntimeError("Connect a PostgreSQL database before serving Twiggy.")
+    return url
+
+
+class Postgres:
+    def __init__(self, conn):
+        self.conn = conn
+
+    def execute(self, sql, params=()):
+        # Only internal query templates are translated. Values stay parameterized.
+        return self.conn.execute(sql.replace("?", "%s"), params)
+
+
 @contextmanager
 def db():
+    url = postgres_url()
+    if url:
+        import psycopg
+        from psycopg.rows import dict_row
+
+        with psycopg.connect(
+            url, row_factory=dict_row, prepare_threshold=None, connect_timeout=10
+        ) as conn:
+            c = Postgres(conn)
+            if user.get(None) is not None:
+                # Serialize writes and proof consumption across function instances.
+                c.execute("select id from users where id=? for update", (user.get(),))
+            yield c
+        return
     conn = sqlite3.connect(os.getenv("TWIGGY_DB", "twiggy.db"), timeout=10)
     conn.row_factory = sqlite3.Row
     conn.execute("pragma foreign_keys=on")
@@ -196,14 +228,24 @@ def db():
 
 def init():
     with db() as c:
-        c.executescript("""
+        schema = """
  CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY,email TEXT UNIQUE,password TEXT,profile TEXT NOT NULL,cart TEXT DEFAULT '{}',state TEXT DEFAULT '{}');
  CREATE TABLE IF NOT EXISTS eval_users(uid INTEGER PRIMARY KEY REFERENCES users);
  CREATE TABLE IF NOT EXISTS sessions(hash TEXT PRIMARY KEY,uid INTEGER REFERENCES users,expires REAL);
  CREATE TABLE IF NOT EXISTS previews(uid INTEGER PRIMARY KEY REFERENCES users,hash TEXT,expires REAL,snapshot TEXT,step INTEGER);
  CREATE TABLE IF NOT EXISTS orders(id TEXT PRIMARY KEY,uid INTEGER NOT NULL REFERENCES users(id),created REAL,snapshot TEXT,cancelled INTEGER DEFAULT 0);
  CREATE INDEX IF NOT EXISTS history ON orders(uid,created);
- """)
+ """
+        if isinstance(c, Postgres):
+            c.execute("select pg_advisory_xact_lock(8271649)")
+            schema = schema.replace(
+                "id INTEGER PRIMARY KEY,email", "id SERIAL PRIMARY KEY,email"
+            ).replace(" REAL", " DOUBLE PRECISION")
+            for query in schema.split(";"):
+                if query.strip():
+                    c.execute(query)
+        else:
+            c.executescript(schema)
 
 
 def account(c):
@@ -333,6 +375,13 @@ class Checkout(BaseModel):
     message: str
 
 
+hosts = [h.strip() for h in os.getenv("TWIGGY_HOSTS", "").split(",") if h.strip()]
+hosts.extend(
+    os.environ[k]
+    for k in ("VERCEL_URL", "VERCEL_BRANCH_URL", "VERCEL_PROJECT_PRODUCTION_URL")
+    if os.getenv(k)
+)
+
 mcp = FastMCP(
     "Twiggy",
     stateless_http=True,
@@ -347,8 +396,9 @@ mcp = FastMCP(
             "localhost",
             "127.0.0.1",
         ]
-        + os.getenv("TWIGGY_HOSTS", "").split(","),
-        allowed_origins=["http://localhost:*", "http://127.0.0.1:*"],
+        + hosts,
+        allowed_origins=["http://localhost:*", "http://127.0.0.1:*"]
+        + ["https://" + h for h in hosts],
     ),
 )
 
@@ -548,7 +598,7 @@ def issue(c, data, step):
     token = secrets.token_urlsafe(32)
     exp = time.time() + 300
     c.execute(
-        "insert or replace into previews values(?,?,?,?,?)",
+        "insert into previews values(?,?,?,?,?) on conflict(uid) do update set hash=excluded.hash,expires=excluded.expires,snapshot=excluded.snapshot,step=excluded.step",
         (user.get(), digest(token), exp, json.dumps(data), step),
     )
     return Preview(
