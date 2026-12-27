@@ -12,6 +12,16 @@ const assert = require("node:assert/strict");
     await page.waitForSelector(".ideas button:enabled");
     await page.screenshot({ path: "desktop.png" });
     await page.getByRole("button", { name: "Menu", exact: true }).click();
+    await page.locator("header .restaurant-toggle").click();
+    const card = page.locator(".restaurant-card").first();
+    const place = await card.locator("h3").innerText();
+    const lookup = page.getByRole("searchbox", { name: "Search restaurants" });
+    await lookup.fill(place);
+    await card.getByText("View menu").click();
+    assert.equal(await page.locator(".menu-group h3").innerText(), place);
+    await page.locator(".menu-view").getByText("Restaurants", { exact: true }).click();
+    assert.equal(await lookup.inputValue(), place);
+    await page.getByRole("button", { name: "Menu", exact: true }).click();
     const search = page.getByRole("searchbox", { name: "Search menu" });
     await page.locator(".dish-row").first().waitFor();
     await page

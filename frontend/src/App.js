@@ -21,6 +21,7 @@ import {
   History,
   MessageCirclePlus,
   BookOpen,
+  Store,
   Search,
   ArrowLeft,
   Flame,
@@ -291,7 +292,34 @@ function AllergenPicker({ options, initialValues }) {
   );
 }
 
-function Menu({ profile, cart, edit, busy, close, openProfile }) {
+function RestaurantCard({ place, open }) {
+  const times = place.dishes.map((d) => d.eta_minutes);
+  const min = Math.min(...times);
+  const max = Math.max(...times);
+  return (
+    <div className="menu-group restaurant-card">
+      <div className="row">
+        <Store size={22} />
+        <span className="grow" />
+        <b aria-label={"Rating " + place.rating}>★ {place.rating}</b>
+      </div>
+      <h3>{place.name}</h3>
+      <small>
+        {place.cuisine} &middot; {place.dishes.length}{" "}
+        {place.dishes.length === 1 ? "dish" : "dishes"}
+      </small>
+      <div className="row">
+        <Clock3 size={16} /> {min}
+        {max !== min && "\u2013" + max} min delivery
+      </div>
+      <button className="browse-menu" onClick={open}>
+        View menu <ArrowUpRight />
+      </button>
+    </div>
+  );
+}
+
+function Menu({ directory, profile, cart, edit, busy, close, openProfile }) {
   const [restaurants, setRestaurants] = useState(null);
   const [query, setQuery] = useState("");
   const [cuisine, setCuisine] = useState("");
@@ -312,12 +340,16 @@ function Menu({ profile, cart, edit, busy, close, openProfile }) {
       active = false;
     };
   }, [attempt]);
-  const term = query.trim().toLowerCase();
+  const [selected, selectPlace] = useState("");
+  const listing = directory && !selected;
+  const term = selected ? "" : query.trim().toLowerCase();
   const places = (restaurants || []).filter(
     (r) => !cuisine || r.cuisine === cuisine,
   );
   const matches = places
-    .filter((r) => !restaurant || r.id === restaurant)
+    .filter((r) =>
+      selected ? r.id === selected : !restaurant || r.id === restaurant,
+    )
     .map((r) => ({
       ...r,
       dishes: r.dishes.filter((d) =>
@@ -336,11 +368,11 @@ function Menu({ profile, cart, edit, busy, close, openProfile }) {
   return (
     <div className="menu-view">
       <div className="row">
-        <h2>Menu</h2>
+        <h2>{listing ? "Restaurants" : "Menu"}</h2>
         <span className="grow" />
-        <button onClick={close}>
+        <button onClick={selected ? () => selectPlace("") : close}>
           <ArrowLeft />
-          Back to chat
+          {selected ? "Restaurants" : "Back to chat"}
         </button>
       </div>
       <button className="menu-profile" onClick={openProfile}>
@@ -350,43 +382,55 @@ function Menu({ profile, cart, edit, busy, close, openProfile }) {
           ? " · Excluding " + profile.allergens.join(", ").replaceAll("_", " ")
           : ""}
       </button>
-      <div className="menu-controls">
-        <label>
-          <Search size={18} />
-          <input
-            type="search"
-            aria-label="Search menu"
-            placeholder="Search dishes or restaurants"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-          />
-        </label>
-        <select
-          aria-label="Cuisine"
-          value={cuisine}
-          onChange={(e) => {
-            setCuisine(e.target.value);
-            setRestaurant("");
-          }}
+      {!selected && (
+        <div
+          className={
+            listing ? "menu-controls restaurant-controls" : "menu-controls"
+          }
         >
-          <option value="">All cuisines</option>
-          {cuisines.map((c) => (
-            <option key={c}>{c}</option>
-          ))}
-        </select>
-        <select
-          aria-label="Restaurant"
-          value={restaurant}
-          onChange={(e) => setRestaurant(e.target.value)}
-        >
-          <option value="">All restaurants</option>
-          {places.map((r) => (
-            <option key={r.id} value={r.id}>
-              {r.name}
-            </option>
-          ))}
-        </select>
-      </div>
+          <label>
+            <Search size={18} />
+            <input
+              type="search"
+              aria-label={listing ? "Search restaurants" : "Search menu"}
+              placeholder={
+                listing
+                  ? "Restaurant, cuisine or dish"
+                  : "Search dishes or restaurants"
+              }
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+          </label>
+          <select
+            aria-label="Cuisine"
+            value={cuisine}
+            onChange={(e) => {
+              setCuisine(e.target.value);
+              setRestaurant("");
+            }}
+          >
+            <option value="">All cuisines</option>
+            {cuisines.map((c) => (
+              <option key={c}>{c}</option>
+            ))}
+          </select>
+          {!listing && (
+            <select
+              aria-label="Restaurant"
+              value={restaurant}
+              onChange={(e) => setRestaurant(e.target.value)}
+            >
+              <option value="">All restaurants</option>
+              {places.map((r) => (
+                <option key={r.id} value={r.id}>
+                  {r.name}
+                </option>
+              ))}
+            </select>
+          )}
+        </div>
+      )}
       {failed ? (
         <div className="row">
           Couldn’t load the menu.
@@ -401,76 +445,84 @@ function Menu({ profile, cart, edit, busy, close, openProfile }) {
             {matches.length} open{" "}
             {matches.length === 1 ? "restaurant" : "restaurants"}
             <span className="grow" />
-            {(query || restaurant || cuisine) && (
+            {!selected && (query || restaurant || cuisine) && (
               <button onClick={reset}>Clear filters</button>
             )}
           </div>
           <div
-            className="menu-results"
-            key={[term, restaurant, cuisine].join(":")}
+            className={listing ? "menu-results place-grid" : "menu-results"}
+            key={[selected, term, restaurant, cuisine].join(":")}
           >
             {!matches.length && (
               <p>No matches. Try another search or check your preferences.</p>
             )}
-            {matches.map((r) => (
-              <div className="menu-group" key={r.id}>
-                <div className="row">
-                  <h3>{r.name}</h3>
-                  <span className="grow" />
-                  <b>★ {r.rating}</b>
+            {matches.map((r) =>
+              listing ? (
+                <RestaurantCard
+                  key={r.id}
+                  place={r}
+                  open={() => selectPlace(r.id)}
+                />
+              ) : (
+                <div className="menu-group" key={r.id}>
+                  <div className="row">
+                    <h3>{r.name}</h3>
+                    <span className="grow" />
+                    <b>★ {r.rating}</b>
+                  </div>
+                  <small>{r.cuisine}</small>
+                  {r.dishes.map((d) => {
+                    const qty =
+                      cart.items.find((i) => i.id === d.id)?.quantity || 0;
+                    return (
+                      <div className="dish-row" key={d.id}>
+                        <div>
+                          <b>{d.name}</b>
+                          <small>
+                            ₹{d.price} · {d.eta_minutes} min · ★ {d.rating}
+                          </small>
+                          <small>
+                            {d.jain_friendly && d.veg_type === "veg"
+                              ? "Jain-friendly"
+                              : { veg: "Veg", egg: "Egg", nonveg: "Non-veg" }[
+                                  d.veg_type
+                                ]}{" "}
+                            · Spice {d.spice_level}/5
+                          </small>
+                          <small>
+                            Allergens ·{" "}
+                            {d.allergens.join(", ").replaceAll("_", " ") ||
+                              "None listed"}
+                          </small>
+                        </div>
+                        <div className="dish-actions">
+                          {qty > 0 && (
+                            <>
+                              <button
+                                disabled={busy}
+                                aria-label={"Decrease " + d.name}
+                                onClick={() => edit(d, qty - 1)}
+                              >
+                                <Minus />
+                              </button>
+                              {qty}
+                            </>
+                          )}
+                          <button
+                            disabled={busy || qty >= 99}
+                            aria-label={"Add " + d.name}
+                            onClick={() => edit(d, qty + 1)}
+                          >
+                            {!qty && "Add"}
+                            <Plus />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
-                <small>{r.cuisine}</small>
-                {r.dishes.map((d) => {
-                  const qty =
-                    cart.items.find((i) => i.id === d.id)?.quantity || 0;
-                  return (
-                    <div className="dish-row" key={d.id}>
-                      <div>
-                        <b>{d.name}</b>
-                        <small>
-                          ₹{d.price} · {d.eta_minutes} min · ★ {d.rating}
-                        </small>
-                        <small>
-                          {d.jain_friendly && d.veg_type === "veg"
-                            ? "Jain-friendly"
-                            : { veg: "Veg", egg: "Egg", nonveg: "Non-veg" }[
-                                d.veg_type
-                              ]}{" "}
-                          · Spice {d.spice_level}/5
-                        </small>
-                        <small>
-                          Allergens ·{" "}
-                          {d.allergens.join(", ").replaceAll("_", " ") ||
-                            "None listed"}
-                        </small>
-                      </div>
-                      <div className="dish-actions">
-                        {qty > 0 && (
-                          <>
-                            <button
-                              disabled={busy}
-                              aria-label={"Decrease " + d.name}
-                              onClick={() => edit(d, qty - 1)}
-                            >
-                              <Minus />
-                            </button>
-                            {qty}
-                          </>
-                        )}
-                        <button
-                          disabled={busy || qty >= 99}
-                          aria-label={"Add " + d.name}
-                          onClick={() => edit(d, qty + 1)}
-                        >
-                          {!qty && "Add"}
-                          <Plus />
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            ))}
+              ),
+            )}
           </div>
         </>
       )}
@@ -951,12 +1003,22 @@ export default function App() {
         <span className="grow" />
         <button
           className="menu-toggle"
-          aria-pressed={menu}
+          aria-pressed={menu === true}
           disabled={!ready || busy}
-          onClick={() => setMenu(!menu)}
+          onClick={() => setMenu(menu !== true)}
         >
           <BookOpen />
           Menu
+        </button>
+        <button
+          className="menu-toggle restaurant-toggle"
+          aria-pressed={menu === "restaurants"}
+          disabled={!ready || busy}
+          onClick={() =>
+            setMenu(menu === "restaurants" ? false : "restaurants")
+          }
+        >
+          <Store /> Restaurants
         </button>
         <button
           title="New chat"
@@ -1008,7 +1070,8 @@ export default function App() {
           {menu ? (
             <>
               <Menu
-                key={JSON.stringify([p.city, p.diet, p.allergens])}
+                directory={menu === "restaurants"}
+                key={JSON.stringify([menu, p.city, p.diet, p.allergens])}
                 profile={p}
                 cart={cart}
                 edit={edit}

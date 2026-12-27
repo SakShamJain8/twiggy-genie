@@ -892,3 +892,77 @@ footer > .row {
     width: 16px;
   }
 }
+.place-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 235px), 1fr));
+  gap: 14px;
+}
+.restaurant-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0;
+  padding: 18px;
+}
+.restaurant-card > .row:first-child {
+  color: #c83c11;
+}
+.restaurant-card > small {
+  margin: 0;
+}
+.restaurant-card > .row:last-of-type {
+  font-size: 14px;
+  margin-top: auto;
+}
+.restaurant-card .browse-menu {
+  margin: 4px 0 0;
+  justify-content: space-between;
+}
+.restaurant-controls {
+  grid-template-columns: 2fr 1fr;
+}
+@media (max-width: 1000px) {
+  .restaurant-controls {
+    grid-template-columns: 1fr;
+  }
+  header button[title] span {
+    display: none;
+  }
+}
+@media (max-width: 820px) {
+  header {
+    grid-template-columns: repeat(2, 1fr) 1.5fr repeat(2, 1fr);
+  }
+  header .city {
+    grid-area: 1/2/2/5;
+  }
+  header .account {
+    grid-area: 1/4/2/6;
+    max-width: 95px;
+  }
+  header button[title] span {
+    display: inline;
+  }
+  header .restaurant-toggle {
+    grid-area: 2/3;
+  }
+  header button[title="Orders"] {
+    grid-area: 2/4;
+  }
+  header .mobile {
+    grid-area: 2/5;
+  }
+}
+@media (max-width: 420px) {
+  header .menu-toggle,
+  header button[title],
+  header .mobile {
+    font-size: 11px;
+  }
+  header .account span {
+    max-width: 48px;
+  }
+  header .account {
+    justify-self: end;
+  }
+}
