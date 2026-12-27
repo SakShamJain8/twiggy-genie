@@ -9,22 +9,10 @@ import tempfile
 import time
 from pathlib import Path
 
-from dotenv import load_dotenv
-
-load_dotenv(Path(__file__).resolve().with_name(".env"), interpolate=False)
-live = "--gemini" in sys.argv
-if live and not os.getenv("GEMINI_API_KEY"):
-    sys.exit("Set GEMINI_API_KEY first")
-if not live:
-    os.environ["GEMINI_API_KEY"] = ""
 from fastapi.testclient import TestClient
 
 from backend import commerce as s
 from backend.main import app
-
-logging.disable(logging.INFO)
-# Reproducible fixture time when both catalogue schedules overlap.
-s.ist_minute = lambda: 19 * 60
 
 
 def run(c, x):
@@ -137,33 +125,43 @@ def run(c, x):
     )
 
 
-with tempfile.TemporaryDirectory() as folder:
-    os.environ["TWIGGY_DB"] = str(Path(folder) / "eval.db")
-    with TestClient(app) as client:
-        rows = [run(client, x) for x in s.read("intents")]
-    success, violations, calls, latency, usage = zip(*rows)
-    print(
-        f"{sum(success)}/{len(rows)} success, {sum(violations)} violations, {statistics.mean(calls):.2f} calls, {statistics.mean(latency):.3f}s mean"
-    )
-    if live:
-        tokens = sum(u["prompt_token_count"] for row in usage for u in row)
-        output = sum(
-            u["total_token_count"] - u["prompt_token_count"]
-            for row in usage
-            for u in row
-        )
+if __name__ == "__main__":
+    live = "--gemini" in sys.argv
+    if live and not os.getenv("GEMINI_API_KEY"):
+        sys.exit("Set GEMINI_API_KEY first")
+    if not live:
+        os.environ["GEMINI_API_KEY"] = ""
+    logging.disable(logging.INFO)
+    # Reproducible time when both catalogue schedules overlap.
+    s.ist_minute = lambda: 19 * 60
+    with tempfile.TemporaryDirectory() as folder:
+        os.environ["TWIGGY_DB"] = str(Path(folder) / "eval.db")
+        with TestClient(app) as client:
+            rows = [run(client, x) for x in s.read("intents")]
+        success, violations, calls, latency, usage = zip(*rows)
         print(
-            tokens,
-            "input",
-            output,
-            "output tokens. Cost USD:",
-            (
-                tokens * float(os.environ["INPUT_PER_MILLION"])
-                + output * float(os.environ["OUTPUT_PER_MILLION"])
-            )
-            / 1e6
-            if "INPUT_PER_MILLION" in os.environ and "OUTPUT_PER_MILLION" in os.environ
-            else "unknown, set INPUT_PER_MILLION and OUTPUT_PER_MILLION",
+            f"{sum(success)}/{len(rows)} success, {sum(violations)} violations, {statistics.mean(calls):.2f} calls, {statistics.mean(latency):.3f}s mean"
         )
-    else:
-        print("Local mode, USD 0 model cost")
+        if live:
+            tokens = sum(u["prompt_token_count"] for row in usage for u in row)
+            output = sum(
+                u["total_token_count"] - u["prompt_token_count"]
+                for row in usage
+                for u in row
+            )
+            print(
+                tokens,
+                "input",
+                output,
+                "output tokens. Cost USD:",
+                (
+                    tokens * float(os.environ["INPUT_PER_MILLION"])
+                    + output * float(os.environ["OUTPUT_PER_MILLION"])
+                )
+                / 1e6
+                if "INPUT_PER_MILLION" in os.environ
+                and "OUTPUT_PER_MILLION" in os.environ
+                else "unknown, set INPUT_PER_MILLION and OUTPUT_PER_MILLION",
+            )
+        else:
+            print("Local mode, USD 0 model cost")

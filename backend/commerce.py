@@ -438,7 +438,7 @@ def search_restaurants(
     max_price: int | None = None,
     min_rating: float = 0,
     max_eta: int | None = None,
-    min_spice: int = 1,
+    min_spice: int = 0,
     max_spice: int = 5,
     diet: Diet | None = None,
     exclude_allergens: list[str] | None = None,

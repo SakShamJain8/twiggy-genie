@@ -76,11 +76,25 @@ Tests and evaluation use 19:00 IST so the two restaurant schedules overlap. Prod
 
 | Run | Success | Detected violations | Mean calls | Mean latency | Model cost |
 | --- | --- | --- | --- | --- | --- |
-| Local parser, Windows | 35/40 (87.5%) | 0 | 3.55 | 0.811 s | USD 0 |
+| Local parser, Windows | 35/40 (87.5%) | 0 | 3.55 | 0.841 s | USD 0 |
 
 [Per-intent output](benchmark.txt) gives ID, result, first outcome, calls, seconds and first cart total. No live Gemini benchmark was run. The SDK test mocks the provider response. For a live cost estimate set INPUT_PER_MILLION and OUTPUT_PER_MILLION to the applicable USD token rates in .env and run with --gemini. Without rates it reports token counts and unknown cost. Infrastructure is excluded.
 
 Five requests had no matching local catalogue entries. Intent 5 asks for paneer biryani in Pune, 15 and 29 for chicken biryani in Delhi and Pune, and 20 and 34 for desserts in Mumbai and Hyderabad. They remain failures. Since intent 5 never reaches checkout, a separate regression test uses seven D0001 portions at ₹343 each with a ₹5,000 budget to isolate the ₹2,000 rule. Intent 6 names Spice House 7 while R007 is Dosa Junction 7. Genie asks for another restaurant.
+
+### Separate availability tests
+
+Run `python -m pytest -q test_simulated_catalogue.py` for **five additional tests**. Each test temporarily adds a simulated kitchen in the requested city and copies one existing dish, including its price, allergens and spice level. The fixture is removed after each test. These listings never enter the deployed catalogue or the 40-intent benchmark.
+
+All five passed with the local parser and zero detected constraint violations. The tests use the same HTTP chat, MCP transport, confirmation flow and scoring function as the original evaluation.
+
+| Intent | City | Test dish | Total | Confirmation |
+|---|---|---|---:|---|
+| 5 | Pune | 10 × Paneer Biryani | ₹3,430 | Twice |
+| 15, 29 | Delhi, Pune | 2 × Hyderabadi Chicken Biryani | ₹682 | Twice |
+| 20, 34 | Mumbai, Hyderabad | Fruit Custard | ₹148 | Once |
+
+The group order exercises plural dish matching and a second confirmation above ₹2,000. The custard has spice level zero and no listed tree nuts. Both chicken orders exceed the default ₹500 profile budget.
 
 ### Adversarial regression suite
 

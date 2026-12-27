@@ -25,7 +25,7 @@ class Plan(BaseModel):
     quantity: int = Field(1, ge=1, le=99)
     max_total: int | None = Field(None, ge=0, le=1000000)
     max_eta: int | None = Field(None, ge=1, le=1440)
-    min_spice: int = Field(1, ge=1, le=5)
+    min_spice: int = Field(0, ge=0, le=5)
     max_spice: int = Field(5, ge=1, le=5)
     diet: s.Diet | None = None
     exclude_allergens: list[str] = []
@@ -315,7 +315,7 @@ async def interpret(t, items, prefs, emit):
         return Plan(
             action="swap",
             max_spice=2 if "mild" in t or "less spicy" in t else 5,
-            min_spice=4 if "spicier" in t or "more spicy" in t else 1,
+            min_spice=4 if "spicier" in t or "more spicy" in t else 0,
         ), False
     qty = re.fullmatch(r"quantity (d[0-9]+) ([1-9][0-9]?)", t)
     if qty:
@@ -349,6 +349,18 @@ async def interpret(t, items, prefs, emit):
         subject,
     )
     subject = re.sub(r"(?: options| please| available|\?)+$", "", subject).strip()
+    # Keep group context out of dish names and singularize only known menu terms.
+    subject = re.sub(
+        r" for (?:the |my |our )?(?:office|team|family|group|party)$", "", subject
+    )
+    if (
+        subject.endswith("s")
+        and len(subject) > 3
+        and any(
+            subject[:-1] == d["name"].lower().split(" (")[0] for d in s.dishes.values()
+        )
+    ):
+        subject = subject[:-1]
     if (
         local.action in {"find", "clarify"}
         and len(subject) >= 3
@@ -557,8 +569,8 @@ async def turn(text, call, emit, receipt):
         "deliver": "delivery",
     }.get(t)
     selection = re.fullmatch(r"checkout (r\d+)", t)
-    if t in ("preview","checkout","preview order","view cart","show cart"):
-        prefs.pop("selected",None)
+    if t in ("preview", "checkout", "preview order", "view cart", "show cart"):
+        prefs.pop("selected", None)
     if selection:
         prefs["selected"] = selection[1].upper()
     if fulfillment or selection:

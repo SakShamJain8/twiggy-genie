@@ -740,3 +740,16 @@ def test_search_and_line_edits(c):
 
 def turn_text(c, text):
     return "".join(e.get("delta", "") for e in turn(c, text))
+
+
+def test_group_order_plural_and_consent(c):
+    fresh(c, city="Mumbai", diet="veg", budget=400)
+    first = say(c, "order 10 paneer biryanis for the office")[-1]
+    assert first["kind"] == "preview"
+    cart = c.get("/api/cart").json()
+    assert cart["total"] > 400 and len(cart["items"]) == 1
+    item = cart["items"][0]
+    assert item["quantity"] == 10 and "Paneer Biryani" in item["name"]
+    result = c.post("/api/chat", json={"text": "yes", "receipt": first["receipt"]})
+    assert json.loads(result.text.splitlines()[-1])["kind"] == "second"
+    assert not c.get("/api/orders").json()
