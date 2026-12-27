@@ -54,7 +54,9 @@ Use Streamable HTTP at /mcp and supply Authorization with Bearer followed by the
 | preview_order | `{"fulfillment":"delivery"}` |
 | place_order | `{"confirmation_id":"from preview_order"}` |
 | track_order | `{"order_id":"from order.order_id"}` |
-| cancel_order | `{"order_id":"from order.order_id"}` |
+| cancel_order | `{"order_id":"from order.order_id","confirmed_refund_percent":70}` |
+
+Track the order before cancelling. Show the current refund amount (refund_paise divided by 100 in rupees) and obtain consent for the returned refund_percent. PLACED receives 100%, ACCEPTED receives 70% and PREPARING receives 0%. Later stages cannot be cancelled. If the rate changes before cancellation, fetch a new quote and ask again. Refunds are simulated.
 
 Ask the user to choose dine_in, takeaway or delivery before previewing. Pass the choice to preview_order or as JSON to POST /api/preview. Only evaluation identities may omit this field for the original delivery contract. Dine-in and takeaway require a single restaurant. Show the preview and wait for explicit consent. A first placement above ₹2,000 or above the profile budget returns second_preview and no order. Ask again and use its new confirmation_id. Each ID expires after five minutes. A new preview or any edit invalidates the prior ID. External assistants are responsible for obtaining real consent. The server can validate proof of a preview but cannot observe an external conversation.
 

@@ -329,7 +329,15 @@ def place(data: Consent):
 
 
 api.get("/api/orders/{order_id}")(shop.track_order)
-api.post("/api/orders/{order_id}/cancel")(shop.cancel_order)
+
+
+class Cancellation(BaseModel):
+    confirmed_refund_percent: int | None = None
+
+
+@api.post("/api/orders/{order_id}/cancel")
+def cancel(order_id: str, data: Cancellation | None = None):
+    return shop.cancel_order(order_id, data.confirmed_refund_percent if data else None)
 
 
 class Message(BaseModel):

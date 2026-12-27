@@ -649,3 +649,35 @@ def test_one_restaurant_label_per_reply(c, mode):
         reply = "".join(event.get("delta", "") for event in events)
         assert reply.count("Chaat Hub 1") == 1 and reply.count("Bengaluru") == 1
         assert "Idli Sambar" in reply and "Mysore Masala Dosa" in reply
+
+
+@pytest.mark.parametrize("elapsed,rate", [(0, 100), (16, 70), (31, 0), (46, None)])
+def test_cancel_refund(c, elapsed, rate):
+    add(c)
+    oid = place(c, preview(c)).json()["order"]["order_id"]
+    path = "/api/orders/" + oid
+    with s.db() as conn:
+        conn.execute(
+            "update orders set created=? where id=?", (time.time() - elapsed, oid)
+        )
+    assert c.get(path).json()["refund_percent"] == rate
+    if rate != 100:
+        assert c.post(path + "/cancel").status_code == 400
+        assert (
+            c.post(path + "/cancel", json={"confirmed_refund_percent": 100}).status_code
+            == 400
+        )
+    if rate is None:
+        assert (
+            c.post(path + "/cancel", json={"confirmed_refund_percent": 0}).status_code
+            == 400
+        )
+        return
+    events = turn(c, "cancel order")
+    assert any(e.get("cancel_request") == oid for e in events)
+    assert c.get(path).json()["status"] != "CANCELLED"
+    result = c.post(path + "/cancel", json={"confirmed_refund_percent": rate}).json()
+    assert result["status"] == "CANCELLED"
+    assert result["refund_paise"] == rate * result["total"]
+    assert c.get(path).json() == result
+    assert c.post(path + "/cancel").status_code == 400

@@ -589,6 +589,36 @@ export default function App() {
     });
     return () => ctrl.abort();
   }, [oid]);
+  async function cancelOrder(id) {
+    const path = "orders/" + id;
+    try {
+      E("");
+      const current = await api(path);
+      const rate = current.refund_percent;
+      if (current.status === "CANCELLED" || rate == null)
+        throw Error("This order can no longer be cancelled.");
+      const amount = "INR " + (current.refund_paise / 100).toFixed(2);
+      const warning =
+        rate === 0
+          ? "Preparation has started. You will receive no refund."
+          : rate === 70
+            ? "The restaurant has accepted your order. You will receive only a 70% refund (" +
+              amount +
+              ")."
+            : "You will receive a full refund (" + amount + ").";
+      if (!window.confirm(warning + "\n\nCancel this order?"))
+        return "Cancellation declined.";
+      const result = await api(path + "/cancel", {
+        confirmed_refund_percent: rate,
+      });
+      A((old) => (old?.order_id === id ? result : old));
+      H((old) => old.map((o) => (o.order_id === id ? result : o)));
+      return "Order cancelled. Refund: " + amount + ".";
+    } catch (e) {
+      E(e.message);
+      return e.message;
+    }
+  }
   async function send(text) {
     if (busy || !ready || !text.trim()) return;
     if (
@@ -606,6 +636,7 @@ export default function App() {
     B(true);
     E("");
     D("");
+    let cancelId;
     let m = { text, reply: "", tools: [] };
     M((a) => [...a, m]);
     try {
@@ -617,6 +648,7 @@ export default function App() {
           m.kind = v.kind;
           m.receipt = v.receipt;
         }
+        if (v.cancel_request) cancelId = v.cancel_request;
         if (v.order) {
           A(v.order);
           H((a) => [
@@ -626,6 +658,10 @@ export default function App() {
         }
         M((a) => [...a.slice(0, -1), { ...m }]);
       });
+      if (cancelId) {
+        m.reply = await cancelOrder(cancelId);
+        M((a) => [...a.slice(0, -1), { ...m }]);
+      }
       if (readReplies.current) speak(m.reply);
     } catch {
       m.reply =
@@ -1314,19 +1350,14 @@ export default function App() {
                       {o.status}
                     </small>
                     <small>{o.address}</small>
-                    {["PLACED", "ACCEPTED"].includes(o.status) && (
-                      <button
-                        onClick={async () => {
-                          try {
-                            A(
-                              await api("orders/" + o.order_id + "/cancel", {}),
-                            );
-                            H(await api("orders"));
-                          } catch (e) {
-                            E(e.message);
-                          }
-                        }}
-                      >
+                    {o.status === "CANCELLED" && o.refund_paise != null && (
+                      <small>
+                        Refund: INR {(o.refund_paise / 100).toFixed(2)} (
+                        {o.refund_percent}%)
+                      </small>
+                    )}
+                    {["PLACED", "ACCEPTED", "PREPARING"].includes(o.status) && (
+                      <button onClick={() => cancelOrder(o.order_id)}>
                         Cancel order
                       </button>
                     )}

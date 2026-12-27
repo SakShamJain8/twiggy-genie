@@ -459,11 +459,13 @@ async def turn(text, call, emit, receipt):
             ).fetchone()
         if not r:
             return "You have no orders yet.", "refuse"
-        o = await call(
-            "cancel_order" if t.startswith("cancel") else "track_order",
-            order_id=r["id"],
-        )
+        o = await call("track_order", order_id=r["id"])
         emit(order=o)
+        if t.startswith("cancel"):
+            if o["status"] not in s.refund_rates:
+                return "This order can no longer be cancelled.", "status"
+            emit(cancel_request=o["order_id"])
+            return "Review the refund before cancelling.", "status"
         return "Your order is " + o["status"].lower().replace("_", " ") + ".", "status"
     fulfillment = {
         "dine in": "dine_in",

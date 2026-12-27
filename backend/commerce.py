@@ -379,6 +379,8 @@ class Order(Cart):
     order_id: str
     status: str
     address: str
+    refund_percent: int | None = None
+    refund_paise: int | None = None
 
 
 class Checkout(BaseModel):
@@ -670,6 +672,11 @@ def place_order(confirmation_id: str) -> Checkout:
 stages = ["PLACED", "ACCEPTED", "PREPARING", "OUT_FOR_DELIVERY", "DELIVERED"]
 
 
+# Cancellation codes preserve the original stage. Legacy cancellations used 1.
+refund_rates = {"PLACED": 100, "ACCEPTED": 70, "PREPARING": 0}
+cancel_codes = {"PLACED": 1, "ACCEPTED": 2, "PREPARING": 3}
+
+
 def order(row):
     require(row, "Order not found")
     stage = min(4, max(0, int((time.time() - row["created"]) / 15)))
@@ -678,8 +685,14 @@ def order(row):
         "dine_in": stages[:3] + ["READY", "SERVED"],
         "takeaway": stages[:3] + ["READY", "COLLECTED"],
     }.get(saved.get("fulfillment"), stages)
+    status = flow[stage]
+    if row["cancelled"]:
+        status = next(k for k, code in cancel_codes.items() if code == row["cancelled"])
+    rate = refund_rates.get(status)
     return Order(
         **saved,
+        refund_percent=rate,
+        refund_paise=None if rate is None else saved["total"] * rate,
         order_id=row["id"],
         status="CANCELLED" if row["cancelled"] else flow[stage],
     )
@@ -701,11 +714,22 @@ def track_order(order_id: str) -> Order:
 
 
 @mcp.tool()
-def cancel_order(order_id: str) -> Order:
-    """Cancel your order before preparation starts."""
+def cancel_order(order_id: str, confirmed_refund_percent: int | None = None) -> Order:
+    """Track first. Show refund_paise and ask for consent. Pass the confirmed refund_percent (100 placed, 70 accepted, 0 preparing). Closed after preparation."""
     with db() as c:
-        require(lookup(c, order_id).status in stages[:2], "Cancellation window closed.")
+        current = lookup(c, order_id)
+        require(current.status in refund_rates, "Cancellation window closed.")
+        rate = current.refund_percent
+        if confirmed_refund_percent is None and rate != 100:
+            raise ValueError(
+                f"Only {rate}% refundable. Show the refund and confirm before cancelling."
+            )
+        require(
+            confirmed_refund_percent in (None, rate),
+            "Refund changed. Review the new refund before cancelling.",
+        )
         c.execute(
-            "update orders set cancelled=1 where uid=? and id=?", (user.get(), order_id)
+            "update orders set cancelled=? where uid=? and id=?",
+            (cancel_codes[current.status], user.get(), order_id),
         )
         return lookup(c, order_id)
